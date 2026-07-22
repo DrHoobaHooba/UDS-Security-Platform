@@ -1,0 +1,28 @@
+application:
+  name: "uds-security-platform"
+  environment: "development"
+
+logging:
+  level: "INFO"
+  json: false
+  log_file: "logs/uds_security_platform.log"
+
+transport:
+  can_interface: "pcan"
+  channel: "PCAN_USBBUS1"
+  bitrate: 500000
+
+protocol:
+  request_timeout_ms: 1500
+  p2_timeout_ms: 50
+  p2_star_timeout_ms: 5000
+
+plugins:
+  enabled: []
+
+reporting:
+  output_dir: "reports"
+  formats: ["json", "html"]
+
+gui:
+  enabled: false

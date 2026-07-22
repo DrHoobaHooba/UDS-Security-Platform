@@ -1,0 +1,4 @@
+PyYAML>=6.0
+pydantic>=2.8
+python-can>=4.4
+typing-extensions>=4.12

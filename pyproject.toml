@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=69.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uds-security-platform"
+version = "0.1.0"
+description = "Scaffold for a modular UDS (ISO-14229) security testing platform over ISO-TP"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [
+  { name = "UDS Security Platform Team" }
+]
+dependencies = [
+  "PyYAML>=6.0",
+  "pydantic>=2.8",
+  "python-can>=4.4",
+  "typing-extensions>=4.12"
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3",
+  "pytest-cov>=5.0",
+  "mypy>=1.11",
+  "ruff>=0.5"
+]
+
+[project.scripts]
+uds-sec = "uds_security_platform.cli.main:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
