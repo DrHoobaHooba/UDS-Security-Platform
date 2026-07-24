@@ -1,55 +1,53 @@
-# Dependency Structure (Phase 1)
+# Dependency Structure
 
 ```text
 cli
-  -> config
-  -> core
-  -> discovery
-  -> attacks
-  -> monitoring
-  -> plugins
-  -> protocol
-  -> reporting
-  -> transport
+  -> integration
   -> gui
+  -> core
+
+integration
+  -> config
+  -> plugins
+  -> core
 
 plugins
-  -> core
-  -> config
+  -> attacks
   -> protocol
-  -> transport
   -> reporting
-
-discovery
   -> core
-  -> protocol
-  -> transport
 
 attacks
-  -> core
   -> protocol
   -> transport
   -> monitoring
-
-monitoring
   -> core
 
 protocol
-  -> core
   -> transport
-
-reporting
   -> core
 
 transport
   -> core
 
-config
+reporting
   -> core
 
 gui
   -> core
   -> config
+
+config
+  -> core
+
+monitoring
+  -> core
 ```
 
-Boundary objective: keep implementation logic replaceable by contract-first module APIs.
+## Notes
+
+- CLI now routes startup orchestration through integration.startup.StartupManager.
+- Integration owns DI container composition and built-in plugin registration.
+- Plugin execution is isolated by plugins.registry to protect runtime stability.
+
+Boundary objective: keep implementation logic replaceable by contract-first module APIs while preserving a single composition root.

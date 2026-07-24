@@ -17,11 +17,19 @@ class PluginMetadata:
         plugin_id: Stable unique plugin identifier.
         version: Plugin semantic version string.
         capabilities: Declared capability identifiers.
+        plugin_type: Plugin role such as attack, discovery, reporting.
+        api_version: Plugin API version compatibility marker.
+        plugin_dependencies: Dependency constraints on other plugin IDs.
+        min_platform_version: Minimum platform/framework version required.
     """
 
     plugin_id: str
     version: str
     capabilities: list[str] = field(default_factory=list)
+    plugin_type: str = "generic"
+    api_version: str = "1.0.0"
+    plugin_dependencies: dict[str, str] = field(default_factory=dict)
+    min_platform_version: str | None = None
 
 
 @dataclass(slots=True)

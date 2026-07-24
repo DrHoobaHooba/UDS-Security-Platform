@@ -6,6 +6,10 @@ Phase 1 provides argument scaffolding only; command handlers are placeholders.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
+
+from uds_security_platform.gui.app import run_gui
+from uds_security_platform.integration.startup import StartupManager
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -30,7 +34,8 @@ def build_parser() -> argparse.ArgumentParser:
         "command",
         nargs="?",
         default="help",
-        help="Top-level command placeholder.",
+        choices=["help", "gui", "startup-check", "init-config"],
+        help="Top-level command.",
     )
     return parser
 
@@ -42,7 +47,23 @@ def main() -> int:
         Process exit code.
     """
     parser = build_parser()
-    _ = parser.parse_args()
+    args = parser.parse_args()
+
+    manager = StartupManager()
+    config_path = Path(args.config)
+
+    if args.command == "init-config":
+        manager.generate_default_config(config_path)
+        return 0
+
+    if args.command == "startup-check":
+        manager.bootstrap(config_path)
+        return 0
+
+    if args.command == "gui":
+        manager.bootstrap(config_path)
+        return run_gui()
+
     return 0
 
 

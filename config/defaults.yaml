@@ -10,7 +10,7 @@ logging:
 transport:
   can_interface: "pcan"
   channel: "PCAN_USBBUS1"
-  bitrate: 500000
+  bitrate: 250000
 
 protocol:
   request_timeout_ms: 1500
@@ -22,7 +22,7 @@ plugins:
 
 reporting:
   output_dir: "reports"
-  formats: ["json", "html"]
+  formats: ["json", "html", "markdown", "csv"]
 
 gui:
   enabled: false

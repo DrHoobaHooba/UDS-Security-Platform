@@ -1,0 +1,384 @@
+"""Professional HTML/PDF report generator with executive summary and CVSS scoring."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .risk import CVSSv31Score, RiskLevel, SecurityFinding
+
+
+_EXECUTIVE_SUMMARY_HTML = """\
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{title}</title>
+<style>
+:root {{
+  --critical: #c0392b; --high: #e67e22; --medium: #f39c12;
+  --low: #27ae60; --info: #2980b9; --dark: #2c3e50; --light: #ecf0f1;
+}}
+* {{ box-sizing: border-box; margin: 0; padding: 0; }}
+body {{ font-family: 'Segoe UI', Arial, sans-serif; background: #f8f9fa; color: #333; line-height: 1.6; }}
+.page-header {{ background: var(--dark); color: white; padding: 40px; }}
+.page-header h1 {{ font-size: 2em; margin-bottom: 5px; }}
+.page-header p {{ opacity: 0.8; }}
+.confidential {{ display: inline-block; background: var(--critical); color: white; padding: 4px 12px; border-radius: 4px; font-size: 0.8em; font-weight: bold; letter-spacing: 1px; margin-bottom: 10px; }}
+.container {{ max-width: 1200px; margin: 0 auto; padding: 20px; }}
+section {{ background: white; border-radius: 8px; padding: 30px; margin: 20px 0; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }}
+h2 {{ color: var(--dark); font-size: 1.4em; margin-bottom: 20px; padding-bottom: 10px; border-bottom: 2px solid var(--light); }}
+h3 {{ color: #555; font-size: 1.1em; margin: 15px 0 8px; }}
+.stat-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 15px; margin: 15px 0; }}
+.stat-card {{ text-align: center; padding: 20px; background: var(--light); border-radius: 8px; }}
+.stat-card .value {{ font-size: 2em; font-weight: bold; color: var(--dark); }}
+.stat-card .label {{ color: #777; font-size: 0.85em; margin-top: 5px; }}
+.risk-critical {{ background: #fdecea; border-left: 4px solid var(--critical); }}
+.risk-high {{ background: #fef3e2; border-left: 4px solid var(--high); }}
+.risk-medium {{ background: #fef9e7; border-left: 4px solid var(--medium); }}
+.risk-low {{ background: #eafaf1; border-left: 4px solid var(--low); }}
+.finding {{ padding: 15px 20px; margin: 10px 0; border-radius: 6px; }}
+.finding h4 {{ margin-bottom: 8px; }}
+.badge {{ display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 0.75em; font-weight: bold; color: white; }}
+.badge-critical {{ background: var(--critical); }}
+.badge-high {{ background: var(--high); }}
+.badge-medium {{ background: var(--medium); color: #333; }}
+.badge-low {{ background: var(--low); }}
+.badge-info {{ background: var(--info); }}
+.cvss-score {{ font-size: 1.8em; font-weight: bold; }}
+.evidence {{ background: #1e1e1e; color: #d4d4d4; font-family: 'Consolas', monospace; padding: 10px 15px; border-radius: 4px; font-size: 0.85em; margin: 5px 0; overflow-x: auto; }}
+table {{ width: 100%; border-collapse: collapse; font-size: 0.9em; }}
+th {{ background: var(--dark); color: white; padding: 10px 12px; text-align: left; }}
+td {{ padding: 8px 12px; border-bottom: 1px solid var(--light); }}
+tr:hover td {{ background: #f8f9fa; }}
+.coverage-bar {{ background: #ddd; border-radius: 4px; height: 12px; overflow: hidden; margin: 5px 0; }}
+.coverage-fill {{ background: var(--low); height: 100%; transition: width 0.3s; }}
+.footer {{ text-align: center; color: #aaa; font-size: 0.85em; padding: 30px; }}
+</style>
+</head>
+<body>
+<div class="page-header">
+  <div class="container">
+    <span class="confidential">CONFIDENTIAL</span>
+    <h1>{title}</h1>
+    <p>Target: {target} &nbsp;|&nbsp; Assessed: {date} &nbsp;|&nbsp; Platform: UDS Security Platform v2</p>
+  </div>
+</div>
+<div class="container">
+  <section>
+    <h2>Executive Summary</h2>
+    <div class="stat-grid">
+      <div class="stat-card"><div class="value" style="color:var(--critical)">{critical_count}</div><div class="label">Critical Findings</div></div>
+      <div class="stat-card"><div class="value" style="color:var(--high)">{high_count}</div><div class="label">High Findings</div></div>
+      <div class="stat-card"><div class="value" style="color:var(--medium)">{medium_count}</div><div class="label">Medium Findings</div></div>
+      <div class="stat-card"><div class="value" style="color:var(--low)">{low_count}</div><div class="label">Low Findings</div></div>
+      <div class="stat-card"><div class="value">{total_cases}</div><div class="label">Test Cases</div></div>
+      <div class="stat-card"><div class="value">{coverage_score}%</div><div class="label">Coverage Score</div></div>
+    </div>
+    <p>{executive_summary_text}</p>
+  </section>
+  <section>
+    <h2>Findings</h2>
+    {findings_html}
+  </section>
+  <section>
+    <h2>Attack Surface Coverage</h2>
+    {coverage_html}
+  </section>
+  <section>
+    <h2>Recommendations</h2>
+    <ol>
+    {recommendations_html}
+    </ol>
+  </section>
+</div>
+<div class="footer">
+  Generated by UDS Security Platform &mdash; {date}
+</div>
+</body>
+</html>
+"""
+
+
+class ProfessionalReportGenerator:
+    """Generate professional security assessment reports with CVSS scoring."""
+
+    def __init__(self, output_dir: str | Path) -> None:
+        self.output_dir = Path(output_dir)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+
+    def generate(
+        self,
+        title: str,
+        target: str,
+        findings: list[SecurityFinding],
+        coverage_data: dict[str, Any] | None = None,
+        campaign_stats: dict[str, Any] | None = None,
+        formats: list[str] | None = None,
+    ) -> dict[str, str]:
+        """Generate report in requested formats and return output paths."""
+        formats = formats or ["json", "html", "markdown"]
+        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        basename = f"security_assessment_{timestamp}"
+        output_paths: dict[str, str] = {}
+
+        if "json" in formats:
+            path = self._write_json(title, target, findings, coverage_data, campaign_stats, basename)
+            output_paths["json"] = str(path)
+        if "html" in formats:
+            path = self._write_html(title, target, findings, coverage_data, campaign_stats, basename)
+            output_paths["html"] = str(path)
+        if "markdown" in formats:
+            path = self._write_markdown(title, target, findings, coverage_data, campaign_stats, basename)
+            output_paths["markdown"] = str(path)
+
+        return output_paths
+
+    def _write_json(
+        self, title: str, target: str, findings: list[SecurityFinding],
+        coverage: dict[str, Any] | None, stats: dict[str, Any] | None, basename: str,
+    ) -> Path:
+        path = self.output_dir / f"{basename}.json"
+        critical = sum(1 for f in findings if f.severity == RiskLevel.CRITICAL)
+        high = sum(1 for f in findings if f.severity == RiskLevel.HIGH)
+        medium = sum(1 for f in findings if f.severity == RiskLevel.MEDIUM)
+        low = sum(1 for f in findings if f.severity == RiskLevel.LOW)
+        overall = RiskLevel.highest([f.severity for f in findings])
+
+        doc = {
+            "report_type": "automotive_security_assessment",
+            "title": title,
+            "target": target,
+            "generated_at": datetime.now(UTC).isoformat(),
+            "overall_risk": overall,
+            "summary": {
+                "critical": critical, "high": high, "medium": medium, "low": low,
+                "total_findings": len(findings),
+            },
+            "findings": [f.to_dict() for f in findings],
+            "coverage": coverage or {},
+            "campaign_stats": stats or {},
+        }
+        path.write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        return path
+
+    def _write_html(
+        self, title: str, target: str, findings: list[SecurityFinding],
+        coverage: dict[str, Any] | None, stats: dict[str, Any] | None, basename: str,
+    ) -> Path:
+        path = self.output_dir / f"{basename}.html"
+
+        critical = sum(1 for f in findings if f.severity == RiskLevel.CRITICAL)
+        high = sum(1 for f in findings if f.severity == RiskLevel.HIGH)
+        medium = sum(1 for f in findings if f.severity == RiskLevel.MEDIUM)
+        low = sum(1 for f in findings if f.severity == RiskLevel.LOW)
+
+        findings_html = self._render_findings_html(findings)
+        coverage_html = self._render_coverage_html(coverage or {})
+        recs = self._gather_recommendations(findings)
+        recs_html = "\n".join(f"<li>{r}</li>" for r in recs[:10])
+
+        total_cases = stats.get("total_cases", "N/A") if stats else "N/A"
+        coverage_score = int((coverage or {}).get("overall_score", 0))
+
+        overall_risk = RiskLevel.highest([f.severity for f in findings])
+        exec_text = self._build_executive_text(critical, high, medium, low, overall_risk, target)
+
+        html = _EXECUTIVE_SUMMARY_HTML.format(
+            title=title,
+            target=target,
+            date=datetime.now(UTC).strftime("%Y-%m-%d"),
+            critical_count=critical,
+            high_count=high,
+            medium_count=medium,
+            low_count=low,
+            total_cases=total_cases,
+            coverage_score=coverage_score,
+            executive_summary_text=exec_text,
+            findings_html=findings_html,
+            coverage_html=coverage_html,
+            recommendations_html=recs_html,
+        )
+        path.write_text(html, encoding="utf-8")
+        return path
+
+    def _write_markdown(
+        self, title: str, target: str, findings: list[SecurityFinding],
+        coverage: dict[str, Any] | None, stats: dict[str, Any] | None, basename: str,
+    ) -> Path:
+        path = self.output_dir / f"{basename}.md"
+        lines = [
+            f"# {title}",
+            "",
+            f"**Target:** {target}  ",
+            f"**Date:** {datetime.now(UTC).strftime('%Y-%m-%d')}  ",
+            f"**Classification:** CONFIDENTIAL",
+            "",
+            "## Executive Summary",
+            "",
+        ]
+
+        critical = sum(1 for f in findings if f.severity == RiskLevel.CRITICAL)
+        high = sum(1 for f in findings if f.severity == RiskLevel.HIGH)
+        medium = sum(1 for f in findings if f.severity == RiskLevel.MEDIUM)
+        low = sum(1 for f in findings if f.severity == RiskLevel.LOW)
+        overall = RiskLevel.highest([f.severity for f in findings])
+
+        lines += [
+            f"| Severity | Count |",
+            f"|----------|-------|",
+            f"| Critical | {critical} |",
+            f"| High | {high} |",
+            f"| Medium | {medium} |",
+            f"| Low | {low} |",
+            f"",
+            f"**Overall Risk:** {overall}",
+            "",
+            "## Findings",
+            "",
+        ]
+
+        for f in findings:
+            cvss_str = ""
+            if f.cvss:
+                score = f.cvss.base_score()
+                cvss_str = f" (CVSS: {score})"
+
+            lines += [
+                f"### [{f.severity}] {f.title}{cvss_str}",
+                f"",
+                f"**ID:** {f.finding_id}  ",
+                f"**Category:** {f.category}  ",
+                f"**Service:** {f.affected_service or 'N/A'}  ",
+                f"",
+                f"{f.description}",
+                "",
+            ]
+            if f.cvss:
+                lines += [
+                    f"**CVSS Vector:** `{f.cvss.vector_string()}`  ",
+                    f"**CVSS Score:** {f.cvss.base_score()}",
+                    "",
+                ]
+            if f.evidence_requests:
+                lines += ["**Evidence (Request):**", ""]
+                for req in f.evidence_requests[:3]:
+                    lines.append(f"```\n{req}\n```")
+                lines.append("")
+            if f.recommendations:
+                lines += ["**Recommendations:**", ""]
+                for rec in f.recommendations:
+                    lines.append(f"- {rec}")
+                lines.append("")
+
+        if coverage:
+            lines += [
+                "## Coverage Metrics",
+                "",
+                f"| Metric | Value |",
+                f"|--------|-------|",
+                f"| Service Coverage | {coverage.get('service_coverage_ratio', 0):.0%} |",
+                f"| Overall Score | {coverage.get('overall_score', 0)}/100 |",
+                f"| Services Tested | {len(coverage.get('services_tested', {}))} |",
+                f"| DIDs Tested | {len(coverage.get('dids_tested', []))} |",
+                "",
+            ]
+
+        path.write_text("\n".join(lines), encoding="utf-8")
+        return path
+
+    def _render_findings_html(self, findings: list[SecurityFinding]) -> str:
+        if not findings:
+            return "<p>No findings identified.</p>"
+        parts = []
+        for f in findings:
+            severity_class = f"risk-{f.severity.lower()}"
+            badge_class = f"badge-{f.severity.lower()}"
+            cvss_html = ""
+            if f.cvss:
+                score = f.cvss.base_score()
+                cvss_html = f'<span class="cvss-score">{score}</span> <small>{f.cvss.vector_string()}</small>'
+
+            evidence_html = ""
+            for req in f.evidence_requests[:2]:
+                evidence_html += f'<div class="evidence">{req}</div>'
+
+            recs = "".join(f"<li>{r}</li>" for r in f.recommendations)
+
+            parts.append(f"""
+<div class="finding {severity_class}">
+  <h4><span class="badge {badge_class}">{f.severity}</span> {f.title}</h4>
+  <p><strong>ID:</strong> {f.finding_id} &nbsp;|&nbsp; <strong>Service:</strong> {f.affected_service or 'N/A'} &nbsp;|&nbsp; <strong>Category:</strong> {f.category}</p>
+  {"<p><strong>CVSS:</strong> " + cvss_html + "</p>" if cvss_html else ""}
+  <p>{f.description}</p>
+  {("<p><strong>Evidence:</strong></p>" + evidence_html) if evidence_html else ""}
+  {("<p><strong>Recommendations:</strong></p><ul>" + recs + "</ul>") if recs else ""}
+</div>""")
+        return "\n".join(parts)
+
+    def _render_coverage_html(self, coverage: dict[str, Any]) -> str:
+        if not coverage:
+            return "<p>No coverage data available.</p>"
+        score = coverage.get("overall_score", 0)
+        svc_ratio = coverage.get("service_coverage_ratio", 0)
+        services = len(coverage.get("services_tested", {}))
+        dids = len(coverage.get("dids_tested", []))
+        routines = len(coverage.get("routines_tested", []))
+
+        return f"""
+<table>
+<tr><th>Metric</th><th>Value</th><th>Progress</th></tr>
+<tr>
+  <td>Overall Coverage Score</td>
+  <td>{score}/100</td>
+  <td><div class="coverage-bar"><div class="coverage-fill" style="width:{score}%"></div></div></td>
+</tr>
+<tr>
+  <td>Service Space Coverage</td>
+  <td>{svc_ratio:.0%}</td>
+  <td><div class="coverage-bar"><div class="coverage-fill" style="width:{svc_ratio*100:.0f}%"></div></div></td>
+</tr>
+<tr><td>Services Tested</td><td>{services}</td><td></td></tr>
+<tr><td>DIDs Tested</td><td>{dids}</td><td></td></tr>
+<tr><td>Routines Tested</td><td>{routines}</td><td></td></tr>
+</table>"""
+
+    def _gather_recommendations(self, findings: list[SecurityFinding]) -> list[str]:
+        recs: list[str] = []
+        seen: set[str] = set()
+        for f in findings:
+            for r in f.recommendations:
+                if r not in seen:
+                    recs.append(r)
+                    seen.add(r)
+        if not recs:
+            recs.append("Continue regular security assessments following OEM update cycles.")
+        return recs
+
+    def _build_executive_text(
+        self, critical: int, high: int, medium: int, low: int,
+        overall_risk: str, target: str,
+    ) -> str:
+        total = critical + high + medium + low
+        if total == 0:
+            return f"The security assessment of {target} did not identify significant vulnerabilities. Continued monitoring is recommended."
+
+        text = (
+            f"The security assessment of <strong>{target}</strong> identified "
+            f"<strong>{total} findings</strong> across multiple risk levels. "
+        )
+        if critical > 0:
+            text += (
+                f"<strong style='color:#c0392b'>{critical} critical finding(s)</strong> require immediate remediation "
+                "as they represent a direct path to unauthorized access or safety-relevant impact. "
+            )
+        if high > 0:
+            text += f"{high} high-severity finding(s) should be addressed in the next development cycle. "
+        text += (
+            f"The overall risk rating for this assessment is <strong>{overall_risk}</strong>. "
+            "Detailed technical findings, CVSS scores, and reproduction steps are provided in the sections below."
+        )
+        return text

@@ -1,4 +1,4 @@
-# Folder Tree (Phase 1)
+# Folder Tree
 
 ```text
 UDS-Security-Platform/
@@ -7,11 +7,18 @@ UDS-Security-Platform/
     logging.yaml
   docs/
     ARCHITECTURE.md
+    CODE_REVIEW_REPORT.md
     CONFIGURATION.md
     DEPENDENCIES.md
     FILE_PURPOSES.md
+    FUTURE_ROADMAP.md
     FOLDER_TREE.md
+    INDEX.md
+    INTEGRATION_REPORT.md
     PLUGINS.md
+    RELEASE_HISTORY.md
+    TECHNICAL_DEBT_REPORT.md
+    USE_CASES.md
   src/
     uds_security_platform/
       __init__.py
@@ -19,9 +26,20 @@ UDS-Security-Platform/
       attacks/
         __init__.py
         base.py
+        ecu_fingerprinting.py
+        fuzzing.py
+        routine_control.py
+        security_access.py
       cli/
         __init__.py
         main.py
+      client/
+        __init__.py
+        ecu_client.py
+        request_scheduler.py
+        security_manager.py
+        session_manager.py
+        transport_adapter.py
       config/
         __init__.py
         loader.py
@@ -38,33 +56,70 @@ UDS-Security-Platform/
         interfaces.py
       gui/
         __init__.py
+        app.py
         base.py
+        cli.py
+        controller.py
+        shell.py
+        tabs.py
+        theme.py
+        viewmodels.py
+      integration/
+        __init__.py
+        container.py
+        plugin_registration.py
+        startup.py
       monitoring/
         __init__.py
         interfaces.py
       plugins/
         __init__.py
         base.py
+        did_enumeration.py
+        ecu_fingerprinting.py
         interfaces.py
         registry.py
+        routine_control.py
+        security_access.py
+        service_discovery.py
+        uds_fuzzing.py
       protocol/
         __init__.py
         base.py
         uds/
           __init__.py
+          base.py
+          constants.py
+          exceptions.py
           interfaces.py
+          registry.py
+          request.py
+          response.py
+          session.py
+          services/
       reporting/
         __init__.py
         base.py
+        ecu_fingerprint_reporter.py
+        engine.py
         schema.py
       transport/
         __init__.py
         base.py
         can/
           __init__.py
+          adapter.py
+        channel_manager.py
+        connection_manager.py
+        exceptions.py
+        frame_logger.py
         isotp/
           __init__.py
           interfaces.py
+          transport.py
+        models.py
+        receiver.py
+        transmitter.py
       utils/
         __init__.py
         logging.py
@@ -73,7 +128,30 @@ UDS-Security-Platform/
     conftest.py
     unit/
       __init__.py
+      test_config_loader.py
+      test_ecu_fingerprinting.py
+      test_gui_shell_architecture.py
+      test_integration_startup.py
       test_imports.py
+      test_plugin_did_enumeration.py
+      test_plugin_framework.py
+      test_plugin_service_discovery.py
+      test_reporting_engine.py
+      test_routine_control_framework.py
+      test_security_access_framework.py
+      test_transport_can_adapter.py
+      test_transport_edge_cases.py
+      test_transport_integration.py
+      test_transport_isotp.py
+      test_transport_managers.py
+      test_uds_base.py
+      test_uds_builders_parsers.py
+      test_uds_constants_exceptions.py
+      test_uds_fuzzing_framework.py
+      test_uds_integration.py
+      test_uds_registry.py
+      test_uds_services.py
+      test_uds_session.py
   pyproject.toml
   README.md
   requirements.txt

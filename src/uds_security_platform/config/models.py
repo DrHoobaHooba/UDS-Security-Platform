@@ -52,7 +52,7 @@ class ReportingConfig:
     """Reporting output formats and destination paths."""
 
     output_dir: str = "reports"
-    formats: list[str] = field(default_factory=lambda: ["json", "html"])
+    formats: list[str] = field(default_factory=lambda: ["json", "html", "markdown", "csv"])
 
 
 @dataclass(slots=True)

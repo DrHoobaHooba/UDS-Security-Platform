@@ -1,6 +1,8 @@
-# Architecture (Phase 1)
+# Architecture
 
-This document describes the initial dependency boundaries for the UDS-Security-Platform scaffold.
+This document describes the integration architecture for the UDS-Security-Platform, including startup orchestration, dependency injection, plugin registration, and runtime module boundaries.
+
+Documentation navigation: see docs/INDEX.md.
 
 ## Layers
 
@@ -16,6 +18,23 @@ This document describes the initial dependency boundaries for the UDS-Security-P
 - `gui`: UI-facing controller and view-model interfaces
 - `cli`: command-line entry and orchestration shell
 
+## Integration Components
+
+- `integration.container.ServiceContainer`: dependency injection container for singleton/transient services.
+- `integration.plugin_registration`: built-in plugin registration with dependency validation.
+- `integration.startup.StartupManager`: startup workflow coordinator.
+- `config.loader.ConfigLoader`: typed config load/dump and default config generation.
+
+## Startup Workflow
+
+1. CLI receives command and config path.
+2. Startup manager ensures a default config exists.
+3. Config loader reads and maps YAML into typed `AppConfig`.
+4. Service container is built with core services and config views.
+5. Plugin registry is created and built-in plugins are registered based on `plugins.enabled`.
+6. Startup checks validate transport/protocol values, plugin registration status, and report directory accessibility.
+7. Runtime command proceeds only when all startup checks pass.
+
 ## Dependency rules
 
 - `core` has no internal dependencies on higher layers.
@@ -28,4 +47,33 @@ This document describes the initial dependency boundaries for the UDS-Security-P
 - `plugins` may depend on `core`, `config`, `protocol`, `transport`, `reporting` interfaces.
 - `reporting` may depend on `core`.
 - `gui` may depend on `core`, `config`, and facades/interfaces from other layers.
-- `cli` may depend on all public interfaces and composition roots.
+- `integration` may depend on `core`, `config`, and `plugins`.
+- `cli` may depend on all public interfaces and composition roots, and should route startup through `integration`.
+
+## Updated Architecture Diagram
+
+```mermaid
+flowchart TD
+	CLI[CLI Main] --> SM[StartupManager]
+	SM --> CL[ConfigLoader]
+	CL --> CFG[AppConfig]
+
+	SM --> DI[ServiceContainer]
+	SM --> PR[PluginRegistration]
+	PR --> REG[PluginRegistry]
+
+	REG --> P1[ServiceDiscovery Plugin]
+	REG --> P2[DIDEnumeration Plugin]
+	REG --> P3[SecurityAccess Plugin]
+	REG --> P4[UDSFuzzing Plugin]
+	REG --> P5[RoutineControl Plugin]
+	REG --> P6[ECUFingerprinting Plugin]
+
+	SM --> SC[Startup Checks]
+	SC -->|pass| RUN[Runtime Commands]
+	SC -->|fail| ERR[ConfigurationError]
+
+	RUN --> GUI[GUI Shell]
+	RUN --> ATT[Attack Execution]
+	ATT --> REP[Reporting Engine]
+```

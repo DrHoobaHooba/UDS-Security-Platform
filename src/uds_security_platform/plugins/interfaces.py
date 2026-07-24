@@ -31,3 +31,19 @@ class ReporterPlugin(BasePlugin):
     @abstractmethod
     def render(self, context: PluginContext) -> list[str]:
         """Render report artifacts and return produced file paths."""
+
+
+class DecodingPlugin(BasePlugin):
+    """Plugin contract for protocol/data decoding extensions."""
+
+    @abstractmethod
+    def decode(self, payload: bytes, context: PluginContext) -> dict[str, object]:
+        """Decode payload and return normalized decoded data."""
+
+
+class SecurityAccessAlgorithmPlugin(BasePlugin):
+    """Plugin contract for OEM-specific SecurityAccess key algorithms."""
+
+    @abstractmethod
+    def calculate_key(self, seed: bytes, security_level: int, context: PluginContext) -> bytes:
+        """Calculate key bytes from seed for the provided security level."""
