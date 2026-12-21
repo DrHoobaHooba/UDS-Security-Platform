@@ -27,6 +27,9 @@ jobs:
           src/uds_security_platform/transport/models.py
           src/uds_security_platform/transport/dispatcher.py
           src/uds_security_platform/transport/doip.py
+          src/uds_security_platform/transport/doip_tcp.py
+          src/uds_security_platform/client/doip_adapter.py
+          src/uds_security_platform/protocol/uds/transaction.py
           src/uds_security_platform/config/models.py
           src/uds_security_platform/config/loader.py
           src/uds_security_platform/integration/assessment.py
@@ -74,6 +77,7 @@ jobs:
           tests/unit/test_result_reader.py
           tests/unit/test_transport_edge_cases.py
           tests/unit/test_doip_framing.py
+          tests/unit/test_doip_tcp.py
           tests/unit/test_next_milestones.py
           tests/unit/test_plugin_async_fuzzing.py
           tests/unit/test_uds_fuzzing_framework.py

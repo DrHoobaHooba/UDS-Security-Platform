@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from uds_security_platform.core.exceptions import ConfigurationError
 
@@ -66,6 +66,8 @@ class PluginConfig:
     """Plugin activation settings."""
 
     enabled: list[str] = field(default_factory=list)
+    allow_external: bool = False
+    external_entry_points: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -84,11 +86,75 @@ class GuiConfig:
 
 
 @dataclass(slots=True)
+class SimulationScenario:
+    request: bytes
+    after: tuple[bytes, ...]
+    occurrence: int | None
+    action: str
+    response: bytes | None
+    delay_ms: int
+
+
+@dataclass(slots=True)
 class SimulationConfig:
     """Synthetic read responses, never applied to a hardware transport."""
 
     did_values: dict[str, str] | None = None
     dtcs: list[dict[str, str | int]] = field(default_factory=list)
+    scenarios: list[dict[str, Any]] = field(default_factory=list)
+
+    def decoded_scenarios(self) -> list[SimulationScenario]:
+        if not isinstance(self.scenarios, list) or len(self.scenarios) > 64:
+            raise ConfigurationError("simulation.scenarios must contain at most 64 rules")
+
+        def hex_bytes(value: object, field_name: str, maximum: int) -> bytes:
+            if (
+                not isinstance(value, str) or not 2 <= len(value) <= maximum * 2
+                or len(value) % 2
+                or any(c not in "0123456789abcdefABCDEF" for c in value)
+            ):
+                raise ConfigurationError(f"{field_name} must be nonempty hexadecimal bytes")
+            return bytes.fromhex(value)
+
+        result = []
+        for rule in self.scenarios:
+            if not isinstance(rule, dict) or set(rule) - {
+                "request", "after", "occurrence", "action", "nrc", "response", "delay_ms",
+            }:
+                raise ConfigurationError("invalid simulation scenario rule")
+            request = hex_bytes(rule.get("request"), "scenario.request", 7)
+            after = rule.get("after", [])
+            if not isinstance(after, list) or len(after) > 16:
+                raise ConfigurationError("scenario.after must contain at most 16 requests")
+            history = tuple(hex_bytes(item, "scenario.after", 7) for item in after)
+            occurrence = rule.get("occurrence")
+            if occurrence is not None and (
+                isinstance(occurrence, bool) or not isinstance(occurrence, int)
+                or not 1 <= occurrence <= 10000
+            ):
+                raise ConfigurationError("scenario.occurrence must be in 1..10000")
+            action = rule.get("action")
+            if not isinstance(action, str) or action not in {"negative", "timeout", "delay", "response"}:
+                raise ConfigurationError("invalid scenario.action")
+            delay = rule.get("delay_ms", 0)
+            if isinstance(delay, bool) or not isinstance(delay, int) or not 0 <= delay <= 30000:
+                raise ConfigurationError("scenario.delay_ms must be in 0..30000")
+            if action == "timeout" and delay:
+                raise ConfigurationError("timeout scenarios cannot specify a delay")
+            nrc = rule.get("nrc")
+            custom = rule.get("response")
+            if action == "negative":
+                if isinstance(nrc, bool) or not isinstance(nrc, int) or not 1 <= nrc <= 255:
+                    raise ConfigurationError("negative scenario requires an NRC byte")
+                response = bytes([0x7F, request[0], nrc])
+            elif action == "response":
+                response = hex_bytes(custom, "scenario.response", 4095)
+            else:
+                response = None
+            if (action != "negative" and nrc is not None) or (action != "response" and custom is not None):
+                raise ConfigurationError("scenario fields do not match action")
+            result.append(SimulationScenario(request, history, occurrence, action, response, delay))
+        return result
 
     def decoded_did_values(self) -> dict[int, bytes] | None:
         values = self.did_values

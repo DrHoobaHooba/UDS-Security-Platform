@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from uds_security_platform.client.doip_adapter import DoipTransportAdapter
 from uds_security_platform.client.isotp_adapter import IsoTpTransportAdapter
 from uds_security_platform.client.request_scheduler import (
     RequestPriority,
@@ -226,7 +227,7 @@ class ECUClient:
         """
         if not self._is_connected:
             raise ECUClientError("Client not connected")
-        if isinstance(self.transport, IsoTpTransportAdapter):
+        if isinstance(self.transport, (IsoTpTransportAdapter, DoipTransportAdapter)):
             max_retries = 1
 
         try:
@@ -263,7 +264,7 @@ class ECUClient:
         """
         if not self._is_connected:
             raise ECUClientError("Client not connected")
-        if isinstance(self.transport, IsoTpTransportAdapter):
+        if isinstance(self.transport, (IsoTpTransportAdapter, DoipTransportAdapter)):
             response = await self.exchange(request, timeout_s)
             if response is None:
                 return b""
@@ -306,8 +307,8 @@ class ECUClient:
         """
         if not self._is_connected:
             raise ECUClientError("Client not connected")
-        if not isinstance(self.transport, IsoTpTransportAdapter):
-            raise ECUClientError("Raw exchange requires IsoTpTransportAdapter")
+        if not isinstance(self.transport, (IsoTpTransportAdapter, DoipTransportAdapter)):
+            raise ECUClientError("Raw exchange requires a transaction-backed adapter")
         if not math.isfinite(timeout_s) or timeout_s <= 0:
             raise ValueError("request timeout must be finite and positive")
         deadline = time.monotonic() + timeout_s
@@ -332,7 +333,7 @@ class ECUClient:
         async with self._send_lock:
             # Send via transport
             response = await self.transport.send_receive(request)
-            if response == b"" and isinstance(self.transport, IsoTpTransportAdapter):
+            if response == b"" and isinstance(self.transport, (IsoTpTransportAdapter, DoipTransportAdapter)):
                 return response
 
             # Parse response

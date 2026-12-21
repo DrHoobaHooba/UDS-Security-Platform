@@ -39,6 +39,26 @@ def session_timing(request: bytes, response: bytes) -> tuple[int, int]:
     return p2_ms, p2_star_ms
 
 
+def response_is_pending(request: bytes, response: bytes) -> bool:
+    """Validate response correlation and identify an NRC 0x78 response."""
+    if not response:
+        raise ProtocolError("empty UDS response")
+    if response[0] == 0x7F:
+        if len(response) != 3 or response[1] != request[0]:
+            raise ProtocolError("negative response does not match request or has invalid length")
+        return response[2] == 0x78
+    if response[0] != request[0] + 0x40:
+        raise ProtocolError("positive response SID does not match request")
+    if request[0] in {0x22, 0x24}:
+        if len(request) != 3 or len(response) < 4 or response[1:3] != request[1:3]:
+            raise ProtocolError("read-by-DID response does not match requested DID")
+    elif request[0] in SUPPRESSIBLE_SERVICES and (
+        len(request) < 2 or len(response) < 2 or response[1] != (request[1] & 0x7F)
+    ):
+        raise ProtocolError("positive response subfunction does not match request")
+    return False
+
+
 class UdsTransaction:
     """Send once, correlate the response, and await NRC 0x78 completion.
 
@@ -87,40 +107,13 @@ class UdsTransaction:
                     if suppressed and pending == 0 and remaining >= wait_s:
                         return None
                     raise IsoTpTimeoutError("UDS response timeout")
-                if response[0] == 0x7F:
-                    if len(response) != 3 or response[1] != request[0]:
-                        raise ProtocolError(
-                            "negative response does not match request or has invalid length"
-                        )
-                    if response[2] == 0x78:
-                        pending += 1
-                        if pending > 32:
-                            raise IsoTpTimeoutError(
-                                "UDS pending-response limit exceeded"
-                            )
-                        wait_s = self.p2_star_s
-                        continue
-                    return response
-                if response[0] != request[0] + 0x40:
-                    raise ProtocolError("positive response SID does not match request")
-                if request[0] in {0x22, 0x24}:
-                    if (
-                        len(request) != 3
-                        or len(response) < 4
-                        or response[1:3] != request[1:3]
-                    ):
-                        raise ProtocolError(
-                            "read-by-DID response does not match requested DID"
-                        )
-                elif request[0] in SUPPRESSIBLE_SERVICES and (
-                    len(request) < 2
-                    or len(response) < 2
-                    or response[1] != (request[1] & 0x7F)
-                ):
-                    raise ProtocolError(
-                        "positive response subfunction does not match request"
-                    )
-                if request[0] == 0x10:
+                if response_is_pending(request, response):
+                    pending += 1
+                    if pending > 32:
+                        raise IsoTpTimeoutError("UDS pending-response limit exceeded")
+                    wait_s = self.p2_star_s
+                    continue
+                if request[0] == 0x10 and response[0] != 0x7F:
                     p2_ms, p2_star_ms = session_timing(request, response)
                     self.p2_s, self.p2_star_s = p2_ms / 1000, p2_star_ms / 1000
                 return response

@@ -214,6 +214,7 @@ class AssessmentRunner:
         if mode == "simulation":
             simulation_did_values(self.config, self.description)
             self.config.simulation.decoded_dtcs()
+            self.config.simulation.decoded_scenarios()
         optional = _optional_read_requests(self.config)
         cases = self._plan_cases(optional)
         baseline = (b"\x22" + self.config.assessment.dids[0].to_bytes(2, "big")).hex().upper()
@@ -420,6 +421,11 @@ class AssessmentRunner:
             if mode == "simulation" and not passive
             else None
         )
+        simulated_scenarios = (
+            self.config.simulation.decoded_scenarios()
+            if mode == "simulation" and not passive
+            else None
+        )
         if not math.isfinite(observe_s) or not 0 < observe_s <= 60:
             raise ConfigurationError("observation duration must be in (0, 60] seconds")
         connection = CanConnectionConfig(
@@ -537,6 +543,7 @@ class AssessmentRunner:
                 raw = (
                     SimulatedEcuTransport(
                         channel, did_values=simulated_dids, dtcs=simulated_dtcs,
+                        scenarios=simulated_scenarios,
                     )
                     if mode == "simulation"
                     else self.transport_factory(connection)

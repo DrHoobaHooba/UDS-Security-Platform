@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from importlib.metadata import entry_points
 
 from uds_security_platform.core.exceptions import PluginError
 from uds_security_platform.plugins import (
@@ -13,6 +14,7 @@ from uds_security_platform.plugins import (
     ServiceDiscoveryAttackPlugin,
     UDSFuzzingAttackPlugin,
 )
+from uds_security_platform.plugins.base import BasePlugin
 from uds_security_platform.plugins.registry import PluginRegistry
 
 PluginFactory = Callable[[], object]
@@ -49,3 +51,43 @@ def register_builtin_plugins(
         raise PluginError(f"Plugin dependency validation failed: {'; '.join(items)}")
 
     return registry.list_ids()
+
+
+def register_external_plugins(
+    registry: PluginRegistry, *, enabled: bool, names: list[str],
+) -> list[str]:
+    """Load explicitly allowed installed entry points as trusted Python code."""
+    if not isinstance(enabled, bool):
+        raise PluginError("plugins.allow_external must be boolean")
+    if (
+        not isinstance(names, list)
+        or len(names) > 64
+        or any(not isinstance(name, str) or not name or name != name.strip() for name in names)
+        or len(set(names)) != len(names)
+    ):
+        raise PluginError("external entry point names must be unique nonempty strings")
+    if not enabled:
+        return []
+    if not names:
+        raise PluginError("external plugin loading requires an explicit entry point allowlist")
+    available = entry_points(group="uds_security_platform.plugins")
+    selected = []
+    for name in names:
+        matches = [item for item in available if item.name == name]
+        if len(matches) != 1:
+            raise PluginError(f"external entry point {name!r} must resolve to exactly one package")
+        selected.append(matches[0])
+    loaded: list[str] = []
+    for item in selected:
+        factory = item.load()
+        if not callable(factory):
+            raise PluginError(f"external entry point {item.name!r} must be a plugin factory")
+        plugin = factory()
+        if not isinstance(plugin, BasePlugin):
+            raise PluginError(f"external entry point {item.name!r} did not create a plugin")
+        plugin_id = plugin.metadata.plugin_id
+        if registry.get(plugin_id) is not None:
+            raise PluginError(f"external plugin ID already registered: {plugin_id}")
+        registry.register(plugin)
+        loaded.append(plugin_id)
+    return loaded

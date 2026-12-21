@@ -157,6 +157,18 @@ class ConfigLoader:
         if not isinstance(enabled, list):
             raise ConfigurationError("plugins.enabled must be a list")
         app.plugins.enabled = [str(item) for item in enabled]
+        app.plugins.allow_external = ConfigLoader._parse_bool(
+            plugins.get("allow_external", False), "plugins.allow_external"
+        )
+        external = plugins.get("external_entry_points", [])
+        if (
+            not isinstance(external, list)
+            or len(external) > 64
+            or any(not isinstance(item, str) or not item or item != item.strip() for item in external)
+            or len(set(external)) != len(external)
+        ):
+            raise ConfigurationError("plugins.external_entry_points must contain unique nonempty names")
+        app.plugins.external_entry_points = external
 
         reporting = data.get("reporting", {})
         app.reporting.output_dir = str(
@@ -250,6 +262,8 @@ class ConfigLoader:
         app.simulation.decoded_did_values()
         app.simulation.dtcs = simulation.get("dtcs", [])
         app.simulation.decoded_dtcs()
+        app.simulation.scenarios = simulation.get("scenarios", [])
+        app.simulation.decoded_scenarios()
 
         description = data.get("description", {})
         if not isinstance(description, dict):

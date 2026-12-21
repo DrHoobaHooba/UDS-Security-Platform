@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 from uds_security_platform.config.loader import ConfigLoader
-from uds_security_platform.config.models import AppConfig, PluginConfig, ReportingConfig, TransportConfig
+from uds_security_platform.config.models import (
+    AppConfig,
+    PluginConfig,
+    ReportingConfig,
+    TransportConfig,
+)
 from uds_security_platform.core.exceptions import ConfigurationError, PluginError
 from uds_security_platform.integration import (
     ServiceContainer,
@@ -15,7 +22,11 @@ from uds_security_platform.integration import (
     register_builtin_plugins,
 )
 from uds_security_platform.integration.container import DependencyResolutionError
+from uds_security_platform.integration.plugin_registration import (
+    register_external_plugins,
+)
 from uds_security_platform.plugins.registry import PluginRegistry
+from uds_security_platform.plugins.service_discovery import ServiceDiscoveryAttackPlugin
 
 
 class RootService:
@@ -69,6 +80,73 @@ def test_builtin_plugin_registration_rejects_unknown_ids() -> None:
     registry = PluginRegistry()
     with pytest.raises(PluginError, match="Unknown plugin ids"):
         register_builtin_plugins(registry, enabled_plugin_ids=["unknown.plugin"])
+
+
+def test_external_plugins_are_allowlisted_and_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    plugin = ServiceDiscoveryAttackPlugin()
+    plugin.metadata = replace(plugin.metadata, plugin_id="custom.discovery")
+    entry = Mock(name="entry")
+    entry.name = "custom"
+    entry.load.return_value = lambda: plugin
+    other = Mock(name="other")
+    other.name = "other"
+    discover = Mock(return_value=[entry, other])
+    monkeypatch.setattr("uds_security_platform.integration.plugin_registration.entry_points", discover)
+    registry = PluginRegistry()
+    assert register_external_plugins(registry, enabled=False, names=["custom"]) == []
+    discover.assert_not_called()
+    assert register_external_plugins(registry, enabled=True, names=["custom"]) == ["custom.discovery"]
+    assert registry.get("custom.discovery") is plugin
+    other.load.assert_not_called()
+
+
+def test_external_plugin_entry_point_ambiguity_fails_before_loading(monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = Mock(), Mock()
+    first.name = second.name = "custom"
+    monkeypatch.setattr(
+        "uds_security_platform.integration.plugin_registration.entry_points",
+        Mock(return_value=[first, second]),
+    )
+    with pytest.raises(PluginError, match="exactly one"):
+        register_external_plugins(PluginRegistry(), enabled=True, names=["custom"])
+    first.load.assert_not_called()
+    second.load.assert_not_called()
+
+
+def test_startup_registers_configured_external_plugin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plugin = ServiceDiscoveryAttackPlugin()
+    plugin.metadata = replace(plugin.metadata, plugin_id="custom.discovery")
+    entry = Mock()
+    entry.name = "custom"
+    entry.load.return_value = lambda: plugin
+    monkeypatch.setattr(
+        "uds_security_platform.integration.plugin_registration.entry_points",
+        Mock(return_value=[entry]),
+    )
+    config = AppConfig(
+        plugins=PluginConfig(allow_external=True, external_entry_points=["custom"]),
+        reporting=ReportingConfig(output_dir=str(tmp_path / "reports")),
+    )
+    path = tmp_path / "config.yaml"
+    ConfigLoader().dump_app_config(config, path)
+    state = StartupManager().bootstrap(path)
+    assert state.container.resolve("plugin_registry").get("custom.discovery") is plugin
+
+
+def test_external_plugin_cannot_replace_builtin(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = Mock()
+    entry.name = "duplicate"
+    entry.load.return_value = ServiceDiscoveryAttackPlugin
+    monkeypatch.setattr(
+        "uds_security_platform.integration.plugin_registration.entry_points",
+        Mock(return_value=[entry]),
+    )
+    registry = PluginRegistry()
+    register_builtin_plugins(registry)
+    with pytest.raises(PluginError, match="already registered"):
+        register_external_plugins(registry, enabled=True, names=["duplicate"])
 
 
 def test_startup_bootstrap_generates_default_and_verifies(tmp_path: Path) -> None:

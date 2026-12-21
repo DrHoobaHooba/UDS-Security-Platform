@@ -28,6 +28,7 @@ This document describes the current configuration model, loader behavior, and st
 	- n_bs_timeout_ms / n_cr_timeout_ms: optional positive integer ISO-TP timers; null uses existing transport deadlines
 - plugins
 	- enabled
+	- allow_external / external_entry_points: opt-in installed plugin allowlist; see PLUGINS.md
 - reporting
 	- output_dir
 	- formats
@@ -36,6 +37,7 @@ This document describes the current configuration model, loader behavior, and st
 - simulation
 	- did_values: optional mapping of four-digit hexadecimal DID strings to synthetic hexadecimal data strings
 	- dtcs: up to 256 synthetic DTC records with hexadecimal code, status byte and severity byte
+	- scenarios: optional deterministic response rules, applied only in simulation
 - assessment
 	- tx_id / rx_id: explicit hardware target identifiers; null by default
 	- is_extended_id: CAN identifier format (11-bit or 29-bit)
@@ -160,6 +162,54 @@ paths are relative to the new YAML when on the same filesystem drive.
 
 ## Bounded read-only assessments
 
+### DoIP: explicit single-DID read and discovery
+
+DoIP is a separate IPv4 TCP path; it is **not** wired into the CAN assessment
+runner, GUI, campaign evidence or artifact validation. The CLI sends only one
+SID 0x22 request and requires active authorization, an explicit IP address,
+tester and physical ECU logical addresses, and a DID in both `assessment.dids`
+and the access profile (when `allowed_dids` is set). The access profile must
+allow service 0x22. The operation deadline may not exceed the configured
+assessment or profile duration limits.
+
+On an independently authorized, isolated test bench, substitute verified values:
+
+```powershell
+uds-sec doip-read --config .\config\defaults.yaml --authorize-active `
+  --doip-host 192.0.2.10 --doip-tester 0x0E00 --doip-target 0x1000 `
+  --did 0xF190 --doip-timeout 5
+```
+
+The command performs routing activation, then sends one request with no
+automatic retries. A UDS negative response is printed and exits with code 2.
+Connection or protocol errors exit with code 1. The default TCP port is 13400
+and protocol version is 2; `--doip-port` and `--doip-version` can override them.
+Addresses and the example IP must be verified for the actual target.
+The target address must be in `0x0001..0x0DFF` or `0x1000..0x7FFF`;
+functional and reserved ranges are rejected before connecting.
+
+Discovery actively sends a UDP vehicle-identification request, only when
+explicitly invoked and authorized:
+
+```powershell
+uds-sec doip-discover --authorize-active --doip-host 192.0.2.10 --doip-timeout 2
+```
+
+Specify a broadcast address only if that traffic is authorized. Results are
+unverified network claims and can contain sensitive VIN/EID/GID identifiers;
+review them before sharing. Missing VINs are reported as `null`. Discovery
+collects at most 64 distinct responses; exceeding the limit is an error.
+
+DoIP here is unencrypted and does not authenticate the peer; use an isolated
+network and independently verify the target. TLS, IPv6, functional addressing,
+suppressed-response requests and OEM-specific activation data are not supported
+by the CLI. The Python `DoipTransportAdapter` exposes raw UDS requests and does
+not apply the CLI's read-only policy: callers must enforce their own scope and
+authorization. After an exchange error, disconnect the client before reconnecting.
+Alive checks are handled while an operation is receiving, not by an idle
+background reader. Loopback tests are not hardware or interoperability
+qualification.
+
 Select `--mode simulation` or `--mode hardware` explicitly. Active hardware
 assessments additionally require `--authorize-active` and configured identifiers.
 Use **Preview plan** in the assessment tab or run the following command to
@@ -219,6 +269,37 @@ mask, 0x07 filters by severity and status masks, and 0x0A returns all records.
 The default is an empty list. These synthetic values apply only in simulation,
 are retained in run configuration, and are not ECU observations or a full DTC
 conformance model.
+
+### Synthetic response scenarios
+
+Optional rules override simulated responses for exact UDS requests:
+
+```yaml
+simulation:
+  scenarios:
+    - {request: "221234", action: negative, nrc: 34}
+    - {request: "221235", action: timeout}
+    - {request: "221236", action: delay, delay_ms: 100}
+    - request: "221237"
+      after: ["3E00"]
+      occurrence: 2
+      action: response
+      response: "621237AABB"
+```
+
+Rules are checked in order; the first matching rule wins. `after` requires the
+immediately preceding requests in order, and `occurrence` counts this exact
+request from connection start. Both are optional. `delay` delays the normal
+simulated response; `negative` sends the specified NRC, `response` sends
+the specified synthetic UDS payload, and `timeout` sends nothing. A `delay_ms`
+may also be supplied for negative or custom responses. Delayed responses can
+arrive after a client timeout, as on a real link. State resets on disconnect;
+the GUI single-request console creates a new connection for each request, so
+sequence rules requiring previous requests cannot match across console calls.
+At most 64 rules, 16 prior requests per rule and 30,000 ms delay are accepted.
+Requests must fit one classic CAN ISO-TP single frame (less with extended
+addressing). These rules never affect hardware and are not an ECU model or
+evidence of ECU behavior.
 
 `protocol.n_bs_timeout_ms` and `protocol.n_cr_timeout_ms` optionally set
 positive integer timeouts for flow-control and consecutive-frame waits. Set

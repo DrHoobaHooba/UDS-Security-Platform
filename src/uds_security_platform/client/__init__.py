@@ -5,6 +5,7 @@ from uds_security_platform.client.ecu_client import (
     ECUClientConfig,
     ECUClientError,
 )
+from uds_security_platform.client.doip_adapter import DoipTransportAdapter
 from uds_security_platform.client.health import HealthMonitor
 from uds_security_platform.client.isotp_adapter import IsoTpTransportAdapter
 from uds_security_platform.client.request_scheduler import (
@@ -57,5 +58,6 @@ __all__ = [
     "TransportTimeoutError",
     "MockTransportAdapter",
     "IsoTpTransportAdapter",
+    "DoipTransportAdapter",
     "HealthMonitor",
 ]

@@ -7,10 +7,14 @@ from unittest.mock import Mock
 import pytest
 
 from uds_security_platform.config.models import AppConfig
+from uds_security_platform.core.exceptions import ConfigurationError
 from uds_security_platform.gui.simulation_runtime import (
     create_simulated_client,
     run_simulated_request,
 )
+from uds_security_platform.integration.simulation import SimulatedEcuTransport
+from uds_security_platform.transport.base import TransportFrame
+from uds_security_platform.transport.models import IsoTpChannelConfig
 
 
 def test_simulation_client_uses_configured_iso_tp_timers(
@@ -57,6 +61,67 @@ async def test_simulation_console_uses_synthetic_did_profile() -> None:
     assert result["response_hex"] == "621234AABB"
     missing = await run_simulated_request(config, bytes.fromhex("22F190"))
     assert missing["response_hex"] == "7F2231"
+
+
+@pytest.mark.asyncio
+async def test_simulation_console_applies_negative_scenario() -> None:
+    config = AppConfig()
+    config.simulation.scenarios = [
+        {"request": "22F190", "action": "negative", "nrc": 34},
+    ]
+    result = await run_simulated_request(config, bytes.fromhex("22F190"))
+    assert result["response_hex"] == "7F2222"
+    assert result["classification"] == "negative_response"
+
+
+def test_scenario_sequence_and_occurrence_control_synthetic_responses() -> None:
+    config = AppConfig()
+    config.simulation.scenarios = [
+        {"request": "22F190", "after": ["3E00"], "occurrence": 2, "action": "negative", "nrc": 34},
+        {"request": "221234", "action": "timeout"},
+    ]
+    channel = IsoTpChannelConfig(0x700, 0x708)
+    transport = SimulatedEcuTransport(channel, scenarios=config.simulation.decoded_scenarios())
+    transport.connect()
+
+    def request(payload: bytes) -> bytes | None:
+        transport.send(TransportFrame(0x700, bytes([len(payload)]) + payload))
+        frame = transport.receive(0)
+        return None if frame is None else frame.payload
+
+    assert request(bytes.fromhex("22F190")) is not None
+    assert request(bytes.fromhex("3E00"))[:3] == bytes.fromhex("027E00")
+    assert request(bytes.fromhex("22F190"))[:4] == bytes.fromhex("037F2222")
+    assert request(bytes.fromhex("221234")) is None
+    transport.disconnect()
+
+
+def test_scenario_delays_response_without_blocking_send() -> None:
+    config = AppConfig()
+    config.simulation.scenarios = [{"request": "221234", "action": "response", "response": "621234AA", "delay_ms": 50}]
+    transport = SimulatedEcuTransport(
+        IsoTpChannelConfig(0x700, 0x708), scenarios=config.simulation.decoded_scenarios(),
+    )
+    transport.connect()
+    transport.send(TransportFrame(0x700, bytes.fromhex("03221234")))
+    assert transport.receive(0) is None
+    frame = transport.receive(0.5)
+    assert frame is not None
+    assert frame.payload[:5] == bytes.fromhex("04621234AA")
+    transport.disconnect()
+
+
+@pytest.mark.parametrize("rule", [
+    {"request": "22F190", "action": []},
+    {"request": "22F190", "action": "negative", "nrc": True},
+    {"request": "22F190", "action": "timeout", "delay_ms": 1},
+    {"request": "not-hex", "action": "timeout"},
+])
+def test_invalid_simulator_scenario_is_rejected(rule: dict) -> None:
+    config = AppConfig()
+    config.simulation.scenarios = [rule]
+    with pytest.raises(ConfigurationError):
+        config.simulation.decoded_scenarios()
 
 
 @pytest.mark.asyncio

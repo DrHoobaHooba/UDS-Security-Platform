@@ -22,6 +22,8 @@ protocol:
 
 plugins:
   enabled: []
+  allow_external: false
+  external_entry_points: []
 
 reporting:
   output_dir: "reports"
@@ -34,6 +36,7 @@ simulation:
   # Null uses synthetic defaults or values generated from an ODX/PDX description.
   did_values: null
   dtcs: []
+  scenarios: []
 
 assessment:
   # Confirm actual ECU CAN IDs before using active hardware mode.

@@ -38,6 +38,22 @@ Configured in src/uds_security_platform/integration/plugin_registration.py:
 3. Unknown plugin ids are rejected.
 4. Metadata compatibility and dependency rules are validated.
 
+Installed packages may expose zero-argument plugin factories in the
+`uds_security_platform.plugins` entry-point group. Startup loads only explicitly
+named entries when both settings are configured:
+
+```yaml
+plugins:
+  allow_external: true
+  external_entry_points: ["my_plugin"]
+```
+
+Loading executes arbitrary installed Python code with the application's
+permissions, including during startup; it is not sandboxed. Only allow trusted
+packages. Missing or ambiguous entry-point names and duplicate plugin IDs
+fail startup. The GUI's built-in plugin inventory and launcher do not include
+external plugins; use the startup registry programmatically.
+
 The GUI Plugin Management tab shows built-in plugin metadata, dependency errors
 and simulation-launcher availability. It can save a new YAML profile with a
 nonempty selection of enabled built-ins; it does not change the active session,

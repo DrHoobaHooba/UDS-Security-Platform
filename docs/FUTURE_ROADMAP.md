@@ -13,8 +13,15 @@
 - Added synthetic DTC status/severity records and mask filtering, case-plan
   details in dashboard exports, and headless GUI/PDF tests, which have run.
 - Replaced the Plugin Management placeholder with a built-in inventory and
-  offline activation-profile editor. External plugin loading and a shared live
-  registry remain pending. Interactive visual validation remains pending.
+  offline activation-profile editor. Installed entry-point plugins can be
+  explicitly allowlisted at startup; the GUI inventory and launcher remain
+  built-in-only and a shared live registry remains pending.
+- Added opt-in synthetic negative, timeout, delay, custom-response and
+  request-sequence rules for offline simulation. These are not live ECU models.
+- Added a separate, explicitly authorized single-DID DoIP CLI and opt-in UDP
+  discovery, plus a transaction-backed Python adapter. Loopback tests cover
+  the networking path; CAN assessment integration and live interoperability
+  qualification remain pending.
 - Added an offline CAN/timing/target-address profile editor that saves a new
   YAML configuration without affecting the current session. Live settings
   changes and interactive visual validation remain pending.
@@ -73,8 +80,8 @@ Implemented and offline-tested since the 2026-10-30 milestone:
   and GUI simulation, with validation before connecting.
 - Added bounded DoIP generic-header encoding and incremental stream framing,
   plus routing-activation request/response and diagnostic message and
-  acknowledgement payload codecs. TCP/UDP connections, routing activation
-  exchange and UDS transactions remain pending.
+  acknowledgement payload codecs. The later separate TCP/UDP path is
+  summarized in the current follow-up above.
 - Added GitHub Actions CI for Windows and Ubuntu, linting and offline tests.
 - Replaced the Windows host-clock-dependent STmin test with deterministic clock
   advancement; this verifies the required delay without a timing race.
@@ -84,8 +91,8 @@ Still pending or requiring separate design/qualification:
 - Independently supervised PCAN/ECU qualification, independent anomaly
   confirmation and sustained real-bench timing tests.
 - Additional ISO-TP timers/modes and broader transport qualification.
-- DoIP networking, routing activation, UDS integration and interoperability
-  qualification; the framing and payload codecs are not a complete transport.
+- DoIP integration with the existing assessment/evidence workflow and live
+  interoperability qualification; the separate DoIP CLI is not that workflow.
 - Further ECU-specific service/state response profiles and safe service coverage;
   assessment currently supports SID 0x22 and opt-in SID 0x19 / 0x24 reads.
 - The registry requires async attack entrypoints for every registered plugin.

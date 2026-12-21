@@ -12,7 +12,7 @@ from uds_security_platform.core.exceptions import ConfigurationError, PlatformEr
 from uds_security_platform.plugins.registry import PluginRegistry
 
 from .container import ServiceContainer
-from .plugin_registration import register_builtin_plugins
+from .plugin_registration import register_builtin_plugins, register_external_plugins
 
 
 @dataclass(slots=True)
@@ -129,6 +129,11 @@ class StartupManager:
 
         plugin_registry = PluginRegistry()
         register_builtin_plugins(plugin_registry, enabled_plugin_ids=list(config.plugins.enabled))
+        register_external_plugins(
+            plugin_registry,
+            enabled=config.plugins.allow_external,
+            names=config.plugins.external_entry_points,
+        )
 
         container.register_instance("plugin_registry", plugin_registry)
         container.register_instance("startup_manager", self)

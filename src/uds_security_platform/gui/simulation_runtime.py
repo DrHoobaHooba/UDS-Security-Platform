@@ -43,6 +43,7 @@ def create_simulated_client(config: AppConfig) -> ECUClient:
         channel,
         did_values=simulation_did_values(config, description),
         dtcs=config.simulation.decoded_dtcs(),
+        scenarios=config.simulation.decoded_scenarios(),
     )
     return ECUClient(transport=IsoTpTransportAdapter(
         transport,

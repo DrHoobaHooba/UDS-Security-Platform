@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections import deque
 
-from uds_security_platform.config.models import AppConfig
+from uds_security_platform.config.models import AppConfig, SimulationScenario
 from uds_security_platform.core.exceptions import ConfigurationError
 from uds_security_platform.protocol.uds.description import UdsDescription
 from uds_security_platform.transport.base import TransportFrame, TransportInterface
@@ -36,11 +36,16 @@ class SimulatedEcuTransport(TransportInterface):
     def __init__(
         self, channel: IsoTpChannelConfig, *, did_values: dict[int, bytes] | None = None,
         dtcs: list[tuple[int, int, int]] | None = None,
+        scenarios: list[SimulationScenario] | None = None,
     ) -> None:
         self.channel = channel
         self.connected = False
-        self._incoming: deque[TransportFrame] = deque()
+        self._incoming: deque[tuple[float, TransportFrame]] = deque()
         self._continuations: deque[bytes] = deque()
+        self._history: deque[bytes] = deque(maxlen=16)
+        self._counts: dict[bytes, int] = {}
+        self.scenarios = list(scenarios or [])
+        self._scenario_requests = {rule.request for rule in self.scenarios}
         self.dids = (
             {0xF190: b"SIMULATED-ECU-001"} if did_values is None else dict(did_values)
         )
@@ -53,6 +58,8 @@ class SimulatedEcuTransport(TransportInterface):
         self.connected = False
         self._incoming.clear()
         self._continuations.clear()
+        self._history.clear()
+        self._counts.clear()
 
     def send(self, frame: TransportFrame) -> None:
         if not self.connected:
@@ -79,7 +86,12 @@ class SimulatedEcuTransport(TransportInterface):
         request = frame.payload[tx_offset + 1 : tx_offset + 1 + length]
         if not request or length > 7 - tx_offset or len(request) != length:
             raise FrameFormatError("invalid simulated request")
-        if request[0] == 0x22:
+        override, response, delay_s = self._scenario(request)
+        if override and response is None:
+            return
+        if override:
+            assert response is not None
+        elif request[0] == 0x22:
             if len(request) != 3:
                 response = b"\x7f\x22\x13"
             else:
@@ -136,11 +148,12 @@ class SimulatedEcuTransport(TransportInterface):
         else:
             response = bytes([0x7F, request[0], 0x11])
         if len(response) <= 7 - rx_offset:
-            self._enqueue(bytes([len(response)]) + response)
+            self._enqueue(bytes([len(response)]) + response, delay_s=delay_s)
         else:
             self._enqueue(
                 bytes([0x10 | (len(response) >> 8), len(response) & 0xFF])
-                + response[:6 - rx_offset]
+                + response[:6 - rx_offset],
+                delay_s=delay_s,
             )
             self._continuations = deque(
                 bytes([0x20 | (index & 0x0F)])
@@ -150,23 +163,46 @@ class SimulatedEcuTransport(TransportInterface):
                 )
             )
 
-    def _enqueue(self, payload: bytes) -> None:
+    def _scenario(self, request: bytes) -> tuple[bool, bytes | None, float]:
+        history = tuple(self._history)
+        self._history.append(request)
+        if request not in self._scenario_requests:
+            return False, None, 0.0
+        count = self._counts.get(request, 0) + 1
+        self._counts[request] = count
+        for rule in self.scenarios:
+            if (
+                rule.request != request
+                or (rule.occurrence is not None and rule.occurrence != count)
+                or (rule.after and history[-len(rule.after):] != rule.after)
+            ):
+                continue
+            return rule.action != "delay", rule.response, rule.delay_ms / 1000.0
+        return False, None, 0.0
+
+    def _enqueue(self, payload: bytes, *, delay_s: float = 0.0) -> None:
         self._incoming.append(
-            TransportFrame(
+            (time.monotonic() + delay_s, TransportFrame(
                 self.channel.rx_id,
                 (
                     (b"" if self.channel.rx_address is None else bytes([self.channel.rx_address]))
                     + payload
                 ).ljust(8, b"\x00"),
                 self.channel.is_extended_id,
-            )
+            ))
         )
 
     def receive(self, timeout_s: float) -> TransportFrame | None:
         if not self.connected:
             raise ConnectionStateError("simulation is not connected")
         if self._incoming:
-            return self._incoming.popleft()
+            ready_at, frame = self._incoming[0]
+            remaining = max(0.0, ready_at - time.monotonic())
+            if remaining <= timeout_s:
+                if remaining:
+                    time.sleep(remaining)
+                self._incoming.popleft()
+                return frame
         if timeout_s > 0:
             time.sleep(timeout_s)
         return None
