@@ -33,6 +33,9 @@ This document describes the current configuration model, loader behavior, and st
 	- formats
 - gui
 	- enabled
+- simulation
+	- did_values: optional mapping of four-digit hexadecimal DID strings to synthetic hexadecimal data strings
+	- dtcs: up to 256 synthetic DTC records with hexadecimal code, status byte and severity byte
 - assessment
 	- tx_id / rx_id: explicit hardware target identifiers; null by default
 	- is_extended_id: CAN identifier format (11-bit or 29-bit)
@@ -43,13 +46,14 @@ This document describes the current configuration model, loader behavior, and st
 	- max_duration_s: assessment budget (1..300 seconds)
 	- valid_only: valid requests only; false retains length mutations
 	- read_dtc_information: optionally include bounded ReadDTCInformation subfunctions 0x01, 0x02, 0x07 and 0x0A
+	- read_scaling_data_by_identifier: optionally query each configured DID with read-only SID 0x24
 - description
 	- file: optional `.odx`, `.odx-d` or `.pdx` path
 	- variant: exact diagnostic layer name; required for ambiguous inputs
 	- services: optional exact read-service names; empty selects all supported reads
 - access_profile
 	- name: operator label for the local policy
-	- allowed_service_ids: UDS service allowlist (assessment uses 0x22 and optional 0x19)
+	- allowed_service_ids: UDS service allowlist (assessment uses 0x22 and optional 0x19 / 0x24)
 	- allowed_dids: optional stricter DID allowlist; null inherits assessment.dids
 	- allow_malformed_reads: whether the bounded assessment may include invalid-length 0x22 cases
 	- max_cases / max_duration_s: profile upper bounds for assessment scope
@@ -72,6 +76,15 @@ uds-sec gui --config .\config\new-transport-profile.yaml
 The saved settings are not evidence that the hardware supports them or that
 the target is correct. Hardware use still requires independent confirmation and
 the existing explicit authorization.
+
+## GUI synthetic-profile editor
+
+The Simulation Profile tab adds, updates and removes synthetic DID and DTC
+records, then saves a new YAML configuration without changing the running
+session. Disable custom DIDs to retain default or ODX-generated values; an
+enabled empty map simulates no supported DIDs. Custom DIDs cannot be combined
+with an ODX/PDX description. The saved file contains the entire configuration;
+review it for sensitive information before sharing it.
 
 ## Description import and parameter precedence
 
@@ -149,6 +162,17 @@ paths are relative to the new YAML when on the same filesystem drive.
 
 Select `--mode simulation` or `--mode hardware` explicitly. Active hardware
 assessments additionally require `--authorize-active` and configured identifiers.
+Use **Preview plan** in the assessment tab or run the following command to
+inspect the baseline, case requests, omitted optional requests and post-health
+request without opening a transport or writing report artifacts:
+
+```powershell
+uds-sec assess --mode simulation --preview --config .\config\defaults.yaml
+```
+
+Hardware-mode preview uses the same explicit authorization and configuration
+checks as a run. It is not proof of authorization or ECU compatibility. Baseline
+failure, cancellation or errors can prevent later planned requests from running.
 Classic CAN addressing supports `normal`, `extended`, and `mixed` modes.
 `normal` is the default and uses no address bytes. `extended` requires paired
 `assessment.tx_address` and `assessment.rx_address` bytes in `0..255`.
@@ -156,6 +180,45 @@ Classic CAN addressing supports `normal`, `extended`, and `mixed` modes.
 identifiers). Address bytes precede the ISO-TP PCI and are separate from CAN
 identifiers. The selected mode is validated before connecting. CAN FD is not
 enabled by these settings.
+
+### Synthetic DID responses
+
+For offline assessments and the GUI simulation console, set `simulation.did_values`
+to replace the default synthetic DID map:
+
+```yaml
+simulation:
+  did_values:
+    "F190": "53494D2D3031"
+    "2001": "0001"
+```
+
+Keys are quoted four-digit hexadecimal DIDs; values are 1..4092 bytes encoded
+as hexadecimal without spaces. Up to 256 DIDs are accepted; `{}` deliberately
+simulates no supported DIDs. Unknown DIDs return NRC 0x31. `null` retains the
+default synthetic ECU or ODX-generated simulation values. Explicit values
+cannot be combined with an ODX/PDX description for simulation. They never
+change hardware responses or the assessment allowlists. These values are
+synthetic and are included in the saved run configuration: do not enter
+confidential ECU data.
+
+### Synthetic DTC records
+
+The simulator can also provide deterministic DTC records:
+
+```yaml
+simulation:
+  dtcs:
+    - {code: "010203", status: 1, severity: 32}
+    - {code: "112233", status: 8, severity: 64}
+```
+
+Codes are quoted six-digit hexadecimal strings; status and severity are byte
+values. Duplicates are rejected. Subfunctions 0x01 and 0x02 filter by status
+mask, 0x07 filters by severity and status masks, and 0x0A returns all records.
+The default is an empty list. These synthetic values apply only in simulation,
+are retained in run configuration, and are not ECU observations or a full DTC
+conformance model.
 
 `protocol.n_bs_timeout_ms` and `protocol.n_cr_timeout_ms` optionally set
 positive integer timeouts for flow-control and consecutive-frame waits. Set
@@ -174,13 +237,24 @@ The optional `access_profile` narrows the read-only assessment plan before
 connection: service 0x22 must be allowed, and configured assessment DIDs must be
 within `allowed_dids` when that list is set. `read_dtc_information: true`
 additionally requires profile permission for service 0x19 and adds only bounded
-read subfunctions 0x01, 0x02, 0x07 and 0x0A. Profile-level `max_cases` and
-`max_duration_s` are ceilings on the broader assessment limits.
+read subfunctions 0x01, 0x02, 0x07 and 0x0A.
+`read_scaling_data_by_identifier: true` additionally requires service 0x24 to be
+allowed and adds at most one query per distinct configured DID.
+Optional DTC requests are scheduled first, then scaling requests, up to
+`max_cases`; any remaining case slots are used for 0x22 requests. Reports include
+the scheduled and budget-omitted optional requests and the number of recorded
+cases. Scheduled requests may still not run if the baseline fails or execution
+stops early. Baseline and post-health reads are separate from the case limit.
+Profile-level `max_cases` and `max_duration_s` are ceilings on the broader
+assessment limits.
 `allow_malformed_reads: false` forces valid 0x22 reads even if assessment
 `valid_only` is false. No state-changing service is enabled, and this policy does
 not replace the explicit active-hardware authorization/target checks. It is not
 automatically applied to separate attack plugins, which retain their own
 service/payload authorization.
+The GUI's assessment tab labels optional 0x19 and 0x24 services that the access
+profile does not permit and rejects those selections. Selections apply to that
+run without mutating the shared application configuration.
 
 `protocol.request_timeout_ms` caps each complete transaction, including send,
 pending responses and reassembly. P2/P2* limit the first-frame wait for the initial

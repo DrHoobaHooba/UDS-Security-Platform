@@ -80,9 +80,10 @@ async def test_service_discovery_uses_canonical_async_campaign(tmp_path) -> None
     ]
     assert requests == [bytes.fromhex(item["request_hex"]) for item in results]
     assert [item["status"] for item in results] == [
-        "rejected", "unsupported", "unsupported", "supported", "unsupported",
-        "rejected", "unsupported",
+        "conditional", "unsupported", "unsupported", "supported", "unsupported",
+        "conditional", "unsupported",
     ]
+    assert [item["nrc"] for item in results] == [0x13, 0x12, 0x12, None, 0x12, 0x13, 0x11]
     assert report["campaign"]["status"] == "completed"
     assert (tmp_path / "campaigns").is_dir()
 

@@ -42,6 +42,7 @@ htmlcov/
 
 # Virtual Environments
 .venv/
+.local-env/
 venv/
 ENV/
 env.bak/
@@ -70,5 +71,15 @@ reports/
 
 # Local Development
 .env
+.env.*
 .local
 *.local
+/config/scis-revg-read.yaml
+
+# Private keys and certificates
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_ed25519

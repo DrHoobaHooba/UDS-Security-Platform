@@ -84,6 +84,76 @@ class GuiConfig:
 
 
 @dataclass(slots=True)
+class SimulationConfig:
+    """Synthetic read responses, never applied to a hardware transport."""
+
+    did_values: dict[str, str] | None = None
+    dtcs: list[dict[str, str | int]] = field(default_factory=list)
+
+    def decoded_did_values(self) -> dict[int, bytes] | None:
+        values = self.did_values
+        if values is None:
+            return None
+        if not isinstance(values, dict) or len(values) > 256:
+            raise ConfigurationError("simulation.did_values must be a mapping of at most 256 DIDs")
+        decoded: dict[int, bytes] = {}
+        hex_digits = frozenset("0123456789abcdefABCDEF")
+        for key, value in values.items():
+            if (
+                not isinstance(key, str)
+                or len(key) != 4
+                or any(char not in hex_digits for char in key)
+            ):
+                raise ConfigurationError("simulation DID keys must be four hexadecimal characters")
+            did = int(key, 16)
+            if did in decoded:
+                raise ConfigurationError(f"duplicate simulation DID: {key}")
+            if (
+                not isinstance(value, str)
+                or not 2 <= len(value) <= 8184
+                or len(value) % 2
+                or any(char not in hex_digits for char in value)
+            ):
+                raise ConfigurationError(
+                    f"simulation DID {key} value must be 1..4092 bytes of hexadecimal"
+                )
+            decoded[did] = bytes.fromhex(value)
+        return decoded
+
+    def decoded_dtcs(self) -> list[tuple[int, int, int]]:
+        if not isinstance(self.dtcs, list) or len(self.dtcs) > 256:
+            raise ConfigurationError("simulation.dtcs must be a list of at most 256 records")
+        records: list[tuple[int, int, int]] = []
+        seen: set[int] = set()
+        for item in self.dtcs:
+            if not isinstance(item, dict) or set(item) != {"code", "status", "severity"}:
+                raise ConfigurationError(
+                    "simulation DTC records require code, status and severity"
+                )
+            code, status, severity = item["code"], item["status"], item["severity"]
+            if (
+                not isinstance(code, str)
+                or len(code) != 6
+                or any(char not in "0123456789abcdefABCDEF" for char in code)
+            ):
+                raise ConfigurationError("simulation DTC code must be six hexadecimal characters")
+            if isinstance(status, bool) or not isinstance(status, int) or not 0 <= status <= 255:
+                raise ConfigurationError("simulation DTC status must be a byte")
+            if (
+                isinstance(severity, bool)
+                or not isinstance(severity, int)
+                or not 0 <= severity <= 255
+            ):
+                raise ConfigurationError("simulation DTC severity must be a byte")
+            number = int(code, 16)
+            if number in seen:
+                raise ConfigurationError(f"duplicate simulation DTC: {code}")
+            seen.add(number)
+            records.append((number, status, severity))
+        return records
+
+
+@dataclass(slots=True)
 class AssessmentConfig:
     """Bounded, read-only assessment target and execution limits."""
 
@@ -95,6 +165,7 @@ class AssessmentConfig:
     max_duration_s: int = 30
     valid_only: bool = False
     read_dtc_information: bool = False
+    read_scaling_data_by_identifier: bool = False
     tx_address: int | None = None
     rx_address: int | None = None
     addressing_mode: Literal["normal", "extended", "mixed"] | None = None
@@ -135,3 +206,4 @@ class AppConfig:
     assessment: AssessmentConfig = field(default_factory=AssessmentConfig)
     description: DescriptionConfig = field(default_factory=DescriptionConfig)
     access_profile: AccessProfileConfig = field(default_factory=AccessProfileConfig)
+    simulation: SimulationConfig = field(default_factory=SimulationConfig)

@@ -44,8 +44,11 @@ jobs:
           src/uds_security_platform/gui/plugin_launcher_tab.py
           src/uds_security_platform/gui/plugin_management_tab.py
           src/uds_security_platform/gui/transport_configuration_tab.py
+          src/uds_security_platform/gui/simulation_profile_tab.py
           src/uds_security_platform/gui/reporting_dashboard_tab.py
           src/uds_security_platform/reporting/dashboard.py
+          src/uds_security_platform/reporting/comparison.py
+          src/uds_security_platform/reporting/pdf.py
           src/uds_security_platform/gui/simulation_runtime.py
           src/uds_security_platform/gui/request_console_tab.py
           src/uds_security_platform/gui/results_tab.py
@@ -60,7 +63,11 @@ jobs:
           src/uds_security_platform/plugins/routine_control.py
           tests/unit/test_assessment_foundations.py
           tests/unit/test_gui_plugin_runner.py
+          tests/unit/test_gui_assessment_tab.py
+          tests/unit/test_gui_reporting_dashboard.py
           tests/unit/test_gui_transport_configuration.py
+          tests/unit/test_gui_simulation_profile.py
+          tests/unit/test_assessment_comparison.py
           tests/unit/test_reporting_dashboard.py
           tests/unit/test_gui_can_monitor.py
           tests/unit/test_gui_simulation_console.py
@@ -78,3 +85,35 @@ jobs:
           tests/unit/test_routine_control_framework.py
       - name: Test
         run: python -m pytest -ra --tb=short
+
+  project-local-python:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      UV_PYTHON_INSTALL_DIR: .local-env/python
+      UV_PROJECT_ENVIRONMENT: .local-env/venv
+      UV_CACHE_DIR: .local-env/cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.14.0"
+      - name: Set up project-local Python
+        run: uv sync --locked --all-extras --managed-python
+      - name: Verify runtime paths
+        run: >-
+          uv run --locked --all-extras --managed-python python -c
+          "import pathlib, sys; root = pathlib.Path.cwd().resolve() / '.local-env';
+          assert pathlib.Path(sys.base_prefix).resolve().is_relative_to(root);
+          assert pathlib.Path(sys.prefix).resolve().is_relative_to(root);
+          import tkinter, reportlab"
+      - name: Test project-local environment
+        run: >-
+          uv run --locked --all-extras --managed-python python -m pytest
+          tests/unit/test_assessment_foundations.py
+          tests/unit/test_assessment_comparison.py
+          tests/unit/test_gui_simulation_profile.py
+          tests/unit/test_reporting_dashboard.py

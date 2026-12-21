@@ -16,6 +16,7 @@ from .plugin_management_tab import PluginManagementTab
 from .reporting_dashboard_tab import ReportingDashboardTab
 from .request_console_tab import RequestConsoleTab
 from .results_tab import ResultsTab
+from .simulation_profile_tab import SimulationProfileTab
 from .transport_configuration_tab import TransportConfigurationTab
 
 TabFactory = Callable[[tk.Misc], ttk.Frame]
@@ -65,6 +66,14 @@ def create_default_tab_registry(config: AppConfig | None = None) -> TabRegistry:
             title="Transport Configuration",
             order=20,
             factory=lambda parent: TransportConfigurationTab(parent, runtime_config),
+        )
+    )
+    registry.register(
+        TabDefinition(
+            tab_id="simulation_profile",
+            title="Simulation Profile",
+            order=25,
+            factory=lambda parent: SimulationProfileTab(parent, runtime_config),
         )
     )
     registry.register(

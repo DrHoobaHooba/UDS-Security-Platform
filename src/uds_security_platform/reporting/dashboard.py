@@ -37,7 +37,9 @@ def normalize_report_document(source: Mapping[str, Any]) -> ReportDocument:
                 "timestamp": result.get("timestamp", ""),
                 "service": _service_name(result.get("request_hex")),
                 "request_hex": result.get("request_hex", ""),
-                "response_hex": result.get("response_hex", ""),
+                "response_hex": (
+                    "" if result.get("response_hex") is None else result["response_hex"]
+                ),
                 "status": result.get("status", result.get("classification", "")),
                 "latency_ms": result.get("timing_ms", result.get("latency_ms", "")),
                 "note": result.get("classification", result.get("case_id", "")),
@@ -74,6 +76,20 @@ def normalize_report_document(source: Mapping[str, Any]) -> ReportDocument:
     })
     existing_statistics = source.get("statistics", {})
     statistics = dict(existing_statistics) if isinstance(existing_statistics, Mapping) else {}
+    if "case_plan" in source:
+        case_plan = source["case_plan"]
+        if not isinstance(case_plan, Mapping):
+            raise TypeError("report field 'case_plan' must be an object")
+        for field in ("case_budget", "recorded_cases"):
+            value = case_plan.get(field)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"case_plan.{field} must be a non-negative integer")
+            statistics[f"assessment_{field}"] = value
+        for field in ("scheduled_optional_requests", "omitted_optional_requests"):
+            value = case_plan.get(field)
+            if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+                raise TypeError(f"case_plan.{field} must be an array of strings")
+            statistics[f"assessment_{field}"] = ", ".join(value)
     if "total_requests" not in statistics:
         statistics["total_requests"] = len(request_logs)
     if "successful_requests" not in statistics:

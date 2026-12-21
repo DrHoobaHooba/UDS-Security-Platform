@@ -23,6 +23,7 @@ def test_default_tab_registry_contains_required_sections() -> None:
 
     assert "plugin_management" in tab_ids
     assert "transport_configuration" in tab_ids
+    assert "simulation_profile" in tab_ids
     assert "live_can_monitor" in tab_ids
     assert "uds_request_console" in tab_ids
     assert "attack_launcher" in tab_ids

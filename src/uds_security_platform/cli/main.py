@@ -94,6 +94,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Send valid reads only, without length mutations.",
     )
     parser.add_argument(
+        "--preview",
+        action="store_true",
+        help="Preview the assess request plan without connecting or writing artifacts.",
+    )
+    parser.add_argument(
         "--receive-dispatch", action="store_true",
         help="Opt in to continuous sole-reader dispatch during active assessments; sends no extra probes.",
     )
@@ -118,6 +123,9 @@ def main() -> int:
     """
     parser = build_parser()
     args = parser.parse_args()
+
+    if args.preview and args.command != "assess":
+        parser.error("--preview requires assess")
 
     if args.command == "help":
         parser.print_help()
@@ -220,7 +228,12 @@ def main() -> int:
             )
             if args.valid_only:
                 config.assessment.valid_only = True
-            summary = AssessmentRunner(config, receive_dispatch=args.receive_dispatch).run(
+            runner = AssessmentRunner(config, receive_dispatch=args.receive_dispatch)
+            if args.preview:
+                preview = runner.preview(args.mode, active_authorized=args.authorize_active)
+                print(json.dumps(preview, indent=2))
+                return 0
+            summary = runner.run(
                 args.mode,
                 active_authorized=args.authorize_active,
                 passive=args.command == "observe",

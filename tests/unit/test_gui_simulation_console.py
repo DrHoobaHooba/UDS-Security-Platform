@@ -50,6 +50,40 @@ async def test_simulation_console_classifies_negative_response() -> None:
 
 
 @pytest.mark.asyncio
+async def test_simulation_console_uses_synthetic_did_profile() -> None:
+    config = AppConfig()
+    config.simulation.did_values = {"1234": "AABB"}
+    result = await run_simulated_request(config, bytes.fromhex("221234"))
+    assert result["response_hex"] == "621234AABB"
+    missing = await run_simulated_request(config, bytes.fromhex("22F190"))
+    assert missing["response_hex"] == "7F2231"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("request_hex", "response"),
+    [
+        ("190101", "5901FF010001"),
+        ("190208", "5902FF11223308"),
+        ("19072001", "5907FF010001"),
+        ("19078008", "5907FF010000"),
+        ("190A", "590AFF010203011122330844556600"),
+    ],
+)
+async def test_simulation_console_filters_synthetic_dtc_records(
+    request_hex: str, response: str,
+) -> None:
+    config = AppConfig()
+    config.simulation.dtcs = [
+        {"code": "010203", "status": 1, "severity": 0x20},
+        {"code": "112233", "status": 8, "severity": 0x40},
+        {"code": "445566", "status": 0, "severity": 0x80},
+    ]
+    result = await run_simulated_request(config, bytes.fromhex(request_hex))
+    assert result["response_hex"] == response
+
+
+@pytest.mark.asyncio
 async def test_simulation_console_enforces_single_frame_request_limit() -> None:
     config = AppConfig()
     with pytest.raises(ValueError, match="fit one classic-CAN"):

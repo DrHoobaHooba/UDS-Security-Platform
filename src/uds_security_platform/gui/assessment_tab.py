@@ -5,12 +5,32 @@ from __future__ import annotations
 import json
 import queue
 import tkinter as tk
+from copy import deepcopy
 from threading import Thread
 from tkinter import BooleanVar, StringVar, Text, ttk
 
 from uds_security_platform.config.models import AppConfig
-from uds_security_platform.core.exceptions import PlatformError
+from uds_security_platform.core.exceptions import ConfigurationError, PlatformError
 from uds_security_platform.integration.assessment import AssessmentRunner
+
+
+def _config_for_run(
+    config: AppConfig,
+    *,
+    read_dtc_information: bool,
+    read_scaling_data_by_identifier: bool,
+) -> AppConfig:
+    allowed = config.access_profile.allowed_service_ids
+    if read_dtc_information and 0x19 not in allowed:
+        raise ConfigurationError("access profile does not allow service 0x19")
+    if read_scaling_data_by_identifier and 0x24 not in allowed:
+        raise ConfigurationError("access profile does not allow service 0x24")
+    run_config = deepcopy(config)
+    run_config.assessment.read_dtc_information = read_dtc_information
+    run_config.assessment.read_scaling_data_by_identifier = (
+        read_scaling_data_by_identifier
+    )
+    return run_config
 
 
 class AssessmentTab(ttk.Frame):
@@ -26,6 +46,10 @@ class AssessmentTab(ttk.Frame):
         )
         self._mode = StringVar(value="simulation")
         self._authorize = BooleanVar(value=False)
+        self._read_dtc = BooleanVar(value=config.assessment.read_dtc_information)
+        self._read_scaling = BooleanVar(
+            value=config.assessment.read_scaling_data_by_identifier
+        )
 
         ttk.Label(self, text="Read-only UDS assessment", style="App.Heading.TLabel").pack(
             anchor="w", padx=16, pady=(16, 8)
@@ -62,12 +86,57 @@ class AssessmentTab(ttk.Frame):
             controls, text="Cancel", command=self.cancel, state="disabled",
         )
         self._cancel_button.pack(side="right")
+        self._preview_button = ttk.Button(
+            controls, text="Preview plan", command=self._preview,
+        )
+        self._preview_button.pack(side="right", padx=(8, 0))
+
+        options = ttk.LabelFrame(self, text="Optional read-only services")
+        options.pack(fill="x", padx=16, pady=(4, 8))
+        allowed_services = set(config.access_profile.allowed_service_ids)
+        self._read_dtc_check = ttk.Checkbutton(
+            options,
+            text=(
+                "Read DTC information (0x19)"
+                + ("" if 0x19 in allowed_services else " - not permitted by access profile")
+            ),
+            variable=self._read_dtc,
+        )
+        self._read_dtc_check.pack(anchor="w", padx=8, pady=2)
+        self._read_scaling_check = ttk.Checkbutton(
+            options,
+            text=(
+                "Read scaling data for configured DIDs (0x24)"
+                + ("" if 0x24 in allowed_services else " - not permitted by access profile")
+            ),
+            variable=self._read_scaling,
+        )
+        self._read_scaling_check.pack(anchor="w", padx=8, pady=2)
 
         self._status = ttk.Label(self, text="Ready", style="App.Body.TLabel")
         self._status.pack(anchor="w", padx=16, pady=8)
         self._output = Text(self, height=20, wrap="word", state="disabled")
         self._output.pack(fill="both", expand=True, padx=16, pady=(0, 16))
         self.after(100, self._poll)
+
+    def _preview(self) -> None:
+        if self.is_running():
+            return
+        try:
+            config = _config_for_run(
+                self._config,
+                read_dtc_information=self._read_dtc.get(),
+                read_scaling_data_by_identifier=self._read_scaling.get(),
+            )
+            preview = AssessmentRunner(config).preview(
+                self._mode.get(), active_authorized=self._authorize.get(),
+            )
+        except (PlatformError, OSError, ValueError, RuntimeError) as exc:
+            self._status.configure(text=f"Preview failed: {exc}")
+            self._replace_output(f"{type(exc).__name__}: {exc}")
+            return
+        self._status.configure(text="Preview only - no transport was opened.")
+        self._replace_output(json.dumps(preview, indent=2))
 
     def _start(self) -> None:
         if self.is_running():
@@ -80,7 +149,12 @@ class AssessmentTab(ttk.Frame):
             )
             return
         try:
-            runner = AssessmentRunner(self._config)
+            run_config = _config_for_run(
+                self._config,
+                read_dtc_information=self._read_dtc.get(),
+                read_scaling_data_by_identifier=self._read_scaling.get(),
+            )
+            runner = AssessmentRunner(run_config)
         except (PlatformError, OSError, ValueError, RuntimeError) as exc:
             self._status.configure(text=f"Assessment configuration failed: {exc}")
             self._replace_output(f"{type(exc).__name__}: {exc}")

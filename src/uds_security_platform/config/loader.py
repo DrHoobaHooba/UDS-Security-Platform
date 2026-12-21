@@ -234,10 +234,22 @@ class ConfigLoader:
             assessment.get("read_dtc_information", False),
             "assessment.read_dtc_information",
         )
+        app.assessment.read_scaling_data_by_identifier = ConfigLoader._parse_bool(
+            assessment.get("read_scaling_data_by_identifier", False),
+            "assessment.read_scaling_data_by_identifier",
+        )
         if not 1 <= app.assessment.max_cases <= 256:
             raise ConfigurationError("assessment.max_cases must be in 1..256")
         if not 1 <= app.assessment.max_duration_s <= 300:
             raise ConfigurationError("assessment.max_duration_s must be in 1..300")
+
+        simulation = data.get("simulation", {})
+        if not isinstance(simulation, dict):
+            raise ConfigurationError("simulation must be a mapping")
+        app.simulation.did_values = simulation.get("did_values")
+        app.simulation.decoded_did_values()
+        app.simulation.dtcs = simulation.get("dtcs", [])
+        app.simulation.decoded_dtcs()
 
         description = data.get("description", {})
         if not isinstance(description, dict):

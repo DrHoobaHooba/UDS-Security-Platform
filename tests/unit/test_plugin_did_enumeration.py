@@ -55,7 +55,7 @@ async def test_did_enumeration_uses_canonical_campaign_and_persists_decoding(tmp
 
     assert result.success
     assert not hasattr(plugin, "execute")
-    assert requests == [b"\x22\xf1\x90", b"\x22\xf1\x86", b"\x22\x00\x01", b"\x22\x12\x34"]
+    assert requests == [b"\x22\x00\x01", b"\x22\x12\x34", b"\x22\xf1\x86", b"\x22\xf1\x90"]
 
     json_path = tmp_path / "did_scan.json"
     html_path = tmp_path / "did_scan.html"
@@ -64,7 +64,7 @@ async def test_did_enumeration_uses_canonical_campaign_and_persists_decoding(tmp
     assert report["schema_version"] == 2
     assert report["campaign"]["status"] == "completed"
     assert [item["status"] for item in report["campaign"]["results"]] == [
-        "supported", "supported", "conditional", "unsupported",
+        "conditional", "unsupported", "supported", "supported",
     ]
     assert result.data["decoded"] == {"0xF190": "VIN1234567890", "0xF186": 3}
     assert result.data["artifacts"]["json"] == str(json_path)

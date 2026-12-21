@@ -51,10 +51,27 @@ from uds_security_platform.transport.models import (
 )
 from uds_security_platform.utils.logging import get_logger
 
-from .simulation import SimulatedEcuTransport
+from .simulation import SimulatedEcuTransport, simulation_did_values
 
 TransportFactory = Callable[[CanConnectionConfig], TransportInterface]
 logger = get_logger(__name__)
+
+
+def _optional_read_requests(config: AppConfig) -> list[tuple[int, int | None, bytes]]:
+    requests: list[tuple[int, int | None, bytes]] = []
+    if config.assessment.read_dtc_information:
+        requests.extend(
+            (0x19, None, payload)
+            for payload in (
+                b"\x19\x01\xff", b"\x19\x02\xff", b"\x19\x07\xff\xff", b"\x19\x0a",
+            )
+        )
+    if config.assessment.read_scaling_data_by_identifier:
+        requests.extend(
+            (0x24, did, b"\x24" + did.to_bytes(2, "big"))
+            for did in dict.fromkeys(config.assessment.dids)
+        )
+    return requests
 
 
 class _EvidenceTransport(TransportInterface):
@@ -153,6 +170,77 @@ class AssessmentRunner:
     def cancel(self) -> None:
         self.cancelled.set()
 
+    def _plan_cases(
+        self, optional_requests: list[tuple[int, int | None, bytes]],
+    ) -> list[FuzzCase]:
+        target = self.config.assessment
+        valid_only = target.valid_only or not self.config.access_profile.allow_malformed_reads
+        did_case_count = max(0, target.max_cases - len(optional_requests))
+        cases: list[FuzzCase] = []
+        for index in range(target.max_cases):
+            if index < did_case_count:
+                did = target.dids[(index if valid_only else index // 3) % len(target.dids)]
+                valid = b"\x22" + did.to_bytes(2, "big")
+                is_valid = valid_only or index % 3 == 0
+                payload = valid if valid_only else (valid, b"\x22", valid + b"\x00")[index % 3]
+                service_id = 0x22
+            else:
+                service_id, did, payload = optional_requests[index - did_case_count]
+                is_valid = True
+            cases.append(FuzzCase(
+                payload=payload,
+                case_id=f"case-{index:04d}",
+                service_id=service_id,
+                metadata={
+                    "generator_version": 1,
+                    "expected": "positive_or_nrc" if is_valid else "nrc_13",
+                    "did": did,
+                    "service_id": service_id,
+                    "service_name": (
+                        next(
+                            service.name for service in self.description.services
+                            if service.did == did
+                        )
+                        if self.description is not None and service_id == 0x22
+                        else None
+                    ),
+                },
+            ))
+        return cases
+
+    def preview(self, mode: str, *, active_authorized: bool = False) -> dict[str, object]:
+        """Validate and preview the active plan without connecting or writing artifacts."""
+        self._channel(mode, active_authorized, False)
+        if mode == "simulation":
+            simulation_did_values(self.config, self.description)
+            self.config.simulation.decoded_dtcs()
+        optional = _optional_read_requests(self.config)
+        cases = self._plan_cases(optional)
+        baseline = (b"\x22" + self.config.assessment.dids[0].to_bytes(2, "big")).hex().upper()
+        return {
+            "mode": mode,
+            "baseline_request_hex": baseline,
+            "case_budget": self.config.assessment.max_cases,
+            "max_duration_s": self.config.assessment.max_duration_s,
+            "cases": [
+                {
+                    "case_id": case.case_id,
+                    "request_hex": case.payload.hex().upper(),
+                    "expected": case.metadata["expected"],
+                }
+                for case in cases
+            ],
+            "omitted_optional_requests": [
+                payload.hex().upper()
+                for _, _, payload in optional[self.config.assessment.max_cases:]
+            ],
+            "post_health_request_hex": baseline,
+            "limitations": (
+                "Preview does not connect or prove authorization, compatibility or ECU safety. "
+                "Baseline failure, cancellation, timeout or other errors may stop execution early."
+            ),
+        }
+
     def _channel(
         self, mode: str, active_authorized: bool, passive: bool
     ) -> IsoTpChannelConfig:
@@ -167,6 +255,10 @@ class AssessmentRunner:
             raise ConfigurationError("invalid assessment case or duration budget")
         if not isinstance(target.read_dtc_information, bool):
             raise ConfigurationError("assessment.read_dtc_information must be boolean")
+        if not isinstance(target.read_scaling_data_by_identifier, bool):
+            raise ConfigurationError(
+                "assessment.read_scaling_data_by_identifier must be boolean"
+            )
         if (
             not target.dids
             or len(target.dids) > 256
@@ -226,6 +318,14 @@ class AssessmentRunner:
         if target.read_dtc_information and 0x19 not in profile.allowed_service_ids:
             raise ConfigurationError(
                 f"access profile {profile.name!r} does not allow ReadDTCInformation (0x19)"
+            )
+        if (
+            target.read_scaling_data_by_identifier
+            and 0x24 not in profile.allowed_service_ids
+        ):
+            raise ConfigurationError(
+                f"access profile {profile.name!r} does not allow "
+                "ReadScalingDataByIdentifier (0x24)"
             )
         if profile.allowed_dids is not None:
             denied = set(target.dids) - set(profile.allowed_dids)
@@ -310,6 +410,16 @@ class AssessmentRunner:
         observe_s: float = 1.0,
     ) -> dict[str, object]:
         channel = self._channel(mode, active_authorized, passive)
+        simulated_dids = (
+            simulation_did_values(self.config, self.description)
+            if mode == "simulation" and not passive
+            else None
+        )
+        simulated_dtcs = (
+            self.config.simulation.decoded_dtcs()
+            if mode == "simulation" and not passive
+            else None
+        )
         if not math.isfinite(observe_s) or not 0 < observe_s <= 60:
             raise ConfigurationError("observation duration must be in (0, 60] seconds")
         connection = CanConnectionConfig(
@@ -356,23 +466,60 @@ class AssessmentRunner:
         results: list[FuzzResult] = []
         manager: CampaignManager | None = None
         campaign: Campaign | None = None
+        optional_requests: list[tuple[int, int | None, bytes]] = []
+        planned_cases: list[FuzzCase] = []
+        case_plan: dict[str, object] | None = None
         if not passive:
+            optional_requests = _optional_read_requests(self.config)
+            planned_cases = self._plan_cases(optional_requests)
+            budget = self.config.assessment.max_cases
+            case_plan = {
+                "case_budget": budget,
+                "scheduled_optional_requests": [
+                    payload.hex().upper()
+                    for _, _, payload in optional_requests[:budget]
+                ],
+                "omitted_optional_requests": [
+                    payload.hex().upper()
+                    for _, _, payload in optional_requests[budget:]
+                ],
+                "recorded_cases": 0,
+            }
+            summary["case_plan"] = case_plan
             manager = CampaignManager(output / "campaigns")
-            campaign = manager.create_campaign(CampaignConfig(
-                name=f"read-only-{mode}-{output.name}",                 target_services=(
-                    [0x22, 0x19] if self.config.assessment.read_dtc_information else [0x22]
-                ),
-                target_sessions=[], max_cases=self.config.assessment.max_cases,
-                timeout_per_case_ms=self.config.protocol.request_timeout_ms,
-                inter_request_delay_ms=0, enable_state_awareness=False,
-                extra={
-                    "run_id": output.name, "mode": mode,
-                    "simulation": mode == "simulation",
-                    "valid_only": self.config.assessment.valid_only,
-                    "configuration_sha256": summary["configuration_sha256"],
-                    "description": self.description.to_dict() if self.description else None,
-                },
-            ))
+            campaign = manager.create_campaign(
+                CampaignConfig(
+                    name=f"read-only-{mode}-{output.name}",
+                    target_services=(
+                        [0x22]
+                        + (
+                            [0x19]
+                            if self.config.assessment.read_dtc_information
+                            else []
+                        )
+                        + (
+                            [0x24]
+                            if self.config.assessment.read_scaling_data_by_identifier
+                            else []
+                        )
+                    ),
+                    target_sessions=[],
+                    max_cases=self.config.assessment.max_cases,
+                    timeout_per_case_ms=self.config.protocol.request_timeout_ms,
+                    inter_request_delay_ms=0,
+                    enable_state_awareness=False,
+                    extra={
+                        "run_id": output.name,
+                        "mode": mode,
+                        "simulation": mode == "simulation",
+                        "valid_only": self.config.assessment.valid_only,
+                        "configuration_sha256": summary["configuration_sha256"],
+                        "description": self.description.to_dict()
+                        if self.description
+                        else None,
+                    },
+                )
+            )
             results = campaign.results
             summary["campaign_id"] = campaign.campaign_id
             summary["campaign_artifact"] = str(output / "campaigns" / f"{campaign.campaign_id}.json")
@@ -388,18 +535,12 @@ class AssessmentRunner:
                 if manager is not None and campaign is not None:
                     manager.start(campaign)
                 raw = (
-                    SimulatedEcuTransport(channel)
+                    SimulatedEcuTransport(
+                        channel, did_values=simulated_dids, dtcs=simulated_dtcs,
+                    )
                     if mode == "simulation"
                     else self.transport_factory(connection)
                 )
-                if (
-                    isinstance(raw, SimulatedEcuTransport)
-                    and self.description is not None
-                    and not passive
-                ):
-                    raw.dids = self.description.simulation_values(
-                        self.config.assessment.dids
-                    )
                 wire = _EvidenceTransport(raw, handle, output.name, mode)
                 wire.record("run_started", configuration=asdict(self.config))
                 if passive:
@@ -435,7 +576,10 @@ class AssessmentRunner:
                 else:
                     if client is None or manager is None or campaign is None:
                         raise RuntimeError("assessment client/campaign composition failed")
-                    await self._assess(wire, client, channel, deadline, stages, manager, campaign, summary)
+                    await self._assess(
+                        wire, client, channel, deadline, stages, manager, campaign,
+                        summary, planned_cases,
+                    )
             except (KeyboardInterrupt, asyncio.CancelledError):
                 self.cancelled.set()
                 summary["status"] = "aborted"
@@ -488,6 +632,8 @@ class AssessmentRunner:
                             summary["receive_telemetry"] = dispatcher.snapshot()
                     summary["can_error_frames"] = wire.error_frames if wire else 0
                     summary["results"] = [asdict(result) for result in results]
+                    if case_plan is not None:
+                        case_plan["recorded_cases"] = len(results)
                     summary["finished_at"] = datetime.now(timezone.utc).isoformat()
                     if campaign is not None and manager is not None:
                         status = {
@@ -529,6 +675,7 @@ class AssessmentRunner:
         manager: CampaignManager,
         campaign: Campaign,
         summary: dict[str, object],
+        planned_cases: list[FuzzCase],
     ) -> None:
         baseline = b"\x22" + self.config.assessment.dids[0].to_bytes(2, "big")
 
@@ -570,19 +717,7 @@ class AssessmentRunner:
         )
         wire.stage = "cases"
         deviations = 0
-        valid_only = (
-            self.config.assessment.valid_only
-            or not self.config.access_profile.allow_malformed_reads
-        )
-        dtc_requests = (
-            (b"\x19\x01\xFF", b"\x19\x02\xFF", b"\x19\x07\xFF", b"\x19\x0A")
-            if self.config.assessment.read_dtc_information
-            else ()
-        )
-        did_case_count = max(
-            0, self.config.assessment.max_cases - len(dtc_requests)
-        )
-        for index in range(self.config.assessment.max_cases):
+        for case in planned_cases:
             if self.cancelled.is_set() or time.monotonic() >= deadline:
                 summary["status"] = (
                     "aborted" if self.cancelled.is_set() else "inconclusive"
@@ -591,41 +726,8 @@ class AssessmentRunner:
                 stages.append({"name": "post_health", "status": "blocked"})
                 summary["target_health"] = "not_verified"
                 return
-            if index < did_case_count:
-                did = self.config.assessment.dids[
-                    (index if valid_only else index // 3) % len(self.config.assessment.dids)
-                ]
-                valid = b"\x22" + did.to_bytes(2, "big")
-                is_valid = valid_only or index % 3 == 0
-                payload = (
-                    valid if valid_only else (valid, b"\x22", valid + b"\x00")[index % 3]
-                )
-                service_id = 0x22
-            else:
-                did = None
-                is_valid = True
-                payload = dtc_requests[index - did_case_count]
-                service_id = 0x19
-            case = FuzzCase(
-                payload=payload,
-                case_id=f"case-{index:04d}",
-                service_id=service_id,
-                metadata={
-                    "generator_version": 1,
-                    "expected": "positive_or_nrc" if is_valid else "nrc_13",
-                    "did": did,
-                    "service_id": service_id,
-                    "service_name": (
-                        next(
-                            service.name
-                            for service in self.description.services
-                            if service.did == did
-                        )
-                        if self.description is not None and did is not None
-                        else None
-                    ),
-                },
-            )
+            did = case.metadata["did"]
+            is_valid = case.metadata["expected"] != "nrc_13"
             wire.case_id = case.case_id
             start = time.monotonic()
             response = None
@@ -655,7 +757,7 @@ class AssessmentRunner:
                 status, nrc, error = "protocol_error", None, str(exc)
             result = FuzzResult(
                 case_id=case.case_id,
-                request_hex=payload.hex().upper(),
+                request_hex=case.payload.hex().upper(),
                 response_hex=response.hex().upper() if response is not None else None,
                 timing_ms=round((time.monotonic() - start) * 1000, 3),
                 classification=status,

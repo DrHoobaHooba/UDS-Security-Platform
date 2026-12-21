@@ -2,18 +2,27 @@
 
 ## Current in-progress follow-up
 
+- Added an offline synthetic-profile editor, request-plan preview in the GUI and
+  CLI, and read-only assessment comparison. Automated tests and a GUI smoke test
+  have run; interactive visual validation remains pending.
+- Added opt-in SID 0x24 reads, GUI service controls, case-budget omission
+  reporting, and corrected the simulated DTC request/response shapes. These
+  changes have offline tests but have not been hardware-qualified.
+- Added configurable synthetic DID values for offline assessments and the GUI
+  simulation runtime; offline tests cover validation and hardware separation.
+- Added synthetic DTC status/severity records and mask filtering, case-plan
+  details in dashboard exports, and headless GUI/PDF tests, which have run.
 - Replaced the Plugin Management placeholder with a built-in inventory and
   offline activation-profile editor. External plugin loading and a shared live
-  registry remain pending. GUI and automated test validation require a working
-  Python environment.
+  registry remain pending. Interactive visual validation remains pending.
 - Added an offline CAN/timing/target-address profile editor that saves a new
   YAML configuration without affecting the current session. Live settings
-  changes remain pending; GUI and automated tests remain unverified.
+  changes and interactive visual validation remain pending.
 - Replaced the Reporting Dashboard placeholder with bounded JSON source loading
   and JSON/HTML/Markdown/CSV re-export through the shared report engine, plus
   optional PDF export and linked assessment-artifact hash checks. Live assessment
-  orchestration and report authenticity remain separate. GUI tests remain
-  unverified without a working Python environment.
+  orchestration and report authenticity remain separate. Interactive visual
+  validation remains pending.
 - Continued the breaking plugin API migration: removed direct synchronous
   Service Discovery, ECU Fingerprinting and Security Access plugin execution
   and report implementations. Their async paths persist canonical campaigns;
@@ -37,8 +46,8 @@ Implemented and offline-tested since the 2026-10-30 milestone:
 - Added a named read-only assessment access profile that can restrict the
   service/DID plan, disable malformed-length reads and cap assessment scope.
 - Added opt-in, allowlist-gated ReadDTCInformation (0x19) queries limited to
-  read-only subfunctions 0x01, 0x02, 0x07 and 0x0A. Query 0x07 reports only a
-  status-mask-filtered DTC count and remains subject to the case budget.
+  read-only subfunctions 0x01, 0x02, 0x07 and 0x0A. Query 0x07 includes
+  severity and status masks and remains subject to the case budget.
 - Added simulation-only campaign continuation guarded by the exact persisted
   case-plan digest, caller-confirmed simulator restoration and a persisted
   in-flight marker. Ambiguous in-flight requests are refused rather than replayed.
@@ -78,7 +87,7 @@ Still pending or requiring separate design/qualification:
 - DoIP networking, routing activation, UDS integration and interoperability
   qualification; the framing and payload codecs are not a complete transport.
 - Further ECU-specific service/state response profiles and safe service coverage;
-  assessment currently supports SID 0x22 and opt-in SID 0x19 reads only.
+  assessment currently supports SID 0x22 and opt-in SID 0x19 / 0x24 reads.
 - The registry requires async attack entrypoints for every registered plugin.
   Standalone legacy fuzzer classes and the low-level Security Access engine
   remain separate APIs, not registered synchronous plugin paths.

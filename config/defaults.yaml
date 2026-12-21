@@ -30,6 +30,11 @@ reporting:
 gui:
   enabled: false
 
+simulation:
+  # Null uses synthetic defaults or values generated from an ODX/PDX description.
+  did_values: null
+  dtcs: []
+
 assessment:
   # Confirm actual ECU CAN IDs before using active hardware mode.
   tx_id: 0x7E0
@@ -39,6 +44,8 @@ assessment:
   max_cases: 16
   max_duration_s: 30
   valid_only: false
+  read_dtc_information: false
+  read_scaling_data_by_identifier: false
 
 description:
   # Relative paths are resolved from this YAML file's directory.

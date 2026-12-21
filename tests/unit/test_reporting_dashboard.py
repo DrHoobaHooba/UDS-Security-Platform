@@ -117,6 +117,7 @@ def test_rejects_non_object_and_malformed_report_rows(tmp_path: Path) -> None:
 
 
 def test_exports_pdf_when_optional_renderer_is_installed(tmp_path: Path) -> None:
+    pytest.importorskip("reportlab")
     source_path = tmp_path / "source.json"
     source_path.write_text(json.dumps(assessment_report()), encoding="utf-8")
 
@@ -124,4 +125,51 @@ def test_exports_pdf_when_optional_renderer_is_installed(tmp_path: Path) -> None
 
     assert len(artifacts) == 1
     assert artifacts[0].format_name == "pdf"
-    assert Path(artifacts[0].output_path).read_bytes().startswith(b"%PDF-")
+    pdf = Path(artifacts[0].output_path).read_bytes()
+    assert pdf.startswith(b"%PDF-")
+    assert b"%%EOF" in pdf[-1024:]
+
+
+def test_export_preserves_budget_omissions_in_statistics(tmp_path: Path) -> None:
+    report = assessment_report()
+    report["case_plan"] = {
+        "case_budget": 2,
+        "recorded_cases": 1,
+        "scheduled_optional_requests": ["1901FF", "1902FF"],
+        "omitted_optional_requests": ["1907FFFF", "24F190"],
+    }
+    source = tmp_path / "source.json"
+    source.write_text(json.dumps(report), encoding="utf-8")
+    artifacts = export_report(source, tmp_path / "exports", ["json", "csv"])
+    json_artifact = next(item for item in artifacts if item.format_name == "json")
+    normalized = json.loads(Path(json_artifact.output_path).read_text(encoding="utf-8"))
+    assert normalized["statistics"]["assessment_case_budget"] == 2
+    assert normalized["statistics"]["assessment_recorded_cases"] == 1
+    assert normalized["statistics"]["assessment_omitted_optional_requests"] == (
+        "1907FFFF, 24F190"
+    )
+    csv_artifact = next(item for item in artifacts if item.format_name == "csv-statistics")
+    assert "1907FFFF, 24F190" in Path(csv_artifact.output_path).read_text(encoding="utf-8")
+
+
+def test_export_rejects_malformed_assessment_case_plan() -> None:
+    report = assessment_report()
+    report["case_plan"] = {
+        "case_budget": 2,
+        "recorded_cases": 1,
+        "scheduled_optional_requests": ["1901FF"],
+        "omitted_optional_requests": [12],
+    }
+    with pytest.raises(TypeError, match="omitted_optional_requests"):
+        normalize_report_document(report)
+
+
+def test_missing_pdf_dependency_reports_error_before_creating_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("uds_security_platform.reporting.pdf.pdf_export_available", lambda: False)
+    source = tmp_path / "source.json"
+    source.write_text("{}", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="optional 'pdf'"):
+        export_report(source, tmp_path / "exports", ["pdf"])
+    assert not (tmp_path / "exports").exists()

@@ -103,14 +103,14 @@ class UdsTransaction:
                     return response
                 if response[0] != request[0] + 0x40:
                     raise ProtocolError("positive response SID does not match request")
-                if request[0] == 0x22:
+                if request[0] in {0x22, 0x24}:
                     if (
                         len(request) != 3
                         or len(response) < 4
                         or response[1:3] != request[1:3]
                     ):
                         raise ProtocolError(
-                            "ReadDataByIdentifier response does not match requested DID"
+                            "read-by-DID response does not match requested DID"
                         )
                 elif request[0] in SUPPRESSIBLE_SERVICES and (
                     len(request) < 2

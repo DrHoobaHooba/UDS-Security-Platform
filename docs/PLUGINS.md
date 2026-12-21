@@ -238,6 +238,9 @@ legacy resume state or silently skip requests based on past target results.
 DID decoder output is additionally returned as `data.decoded` and saved in a
 campaign-linked `<report_basename>_decoded.json` artifact. Decoder/storage errors
 are surfaced to the caller, not converted to successful decoded values.
+DID targets are deduplicated and executed in ascending numerical order. In
+canonical campaign results, NRC `0x13` is classified as conditional; this
+records an invalid request format, not a successful request.
 
 Native plans accept an optional context `execution_limits` mapping containing
 `max_cases`, `timeout_per_case_ms`, `max_duration_s` and

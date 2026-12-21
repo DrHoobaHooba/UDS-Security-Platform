@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import tkinter as tk
 from pathlib import Path
 from tkinter import BooleanVar, StringVar, filedialog, ttk
 
 from uds_security_platform.config.models import AppConfig
+from uds_security_platform.reporting.comparison import compare_assessments
 from uds_security_platform.reporting.dashboard import export_report
 from uds_security_platform.reporting.pdf import pdf_export_available
 from uds_security_platform.reporting.result_reader import (
@@ -20,6 +22,7 @@ class ReportingDashboardTab(ttk.Frame):
     def __init__(self, parent: tk.Misc, config: AppConfig) -> None:
         super().__init__(parent)
         self._source = StringVar()
+        self._compare_source = StringVar()
         self._output = StringVar(value=config.reporting.output_dir)
         format_names = ["json", "html", "markdown", "csv"]
         if pdf_export_available():
@@ -59,6 +62,13 @@ class ReportingDashboardTab(ttk.Frame):
         ttk.Button(form, text="Browse...", command=self._browse_output).grid(
             row=1, column=2, pady=4,
         )
+        ttk.Label(form, text="Compare with JSON").grid(row=2, column=0, sticky="w", pady=4)
+        ttk.Entry(form, textvariable=self._compare_source).grid(
+            row=2, column=1, sticky="ew", padx=8, pady=4,
+        )
+        ttk.Button(form, text="Browse...", command=self._browse_compare).grid(
+            row=2, column=2, pady=4,
+        )
         form.columnconfigure(1, weight=1)
 
         formats = ttk.LabelFrame(self, text="Formats")
@@ -76,6 +86,9 @@ class ReportingDashboardTab(ttk.Frame):
         actions.pack(anchor="w", padx=16)
         ttk.Button(actions, text="Verify linked hashes", command=self._verify).pack(side="left")
         ttk.Button(actions, text="Generate exports", command=self._export).pack(
+            side="left", padx=(8, 0),
+        )
+        ttk.Button(actions, text="Compare assessments", command=self._compare).pack(
             side="left", padx=(8, 0),
         )
         self._status = ttk.Label(self, text="No export generated")
@@ -102,6 +115,30 @@ class ReportingDashboardTab(ttk.Frame):
         )
         if selected:
             self._output.set(selected)
+
+    def _browse_compare(self) -> None:
+        selected = filedialog.askopenfilename(
+            parent=self,
+            title="Select second assessment JSON",
+            initialdir=self._output.get(),
+            filetypes=[("JSON reports", "*.json"), ("All files", "*")],
+        )
+        if selected:
+            self._compare_source.set(selected)
+
+    def _compare(self) -> None:
+        source = self._source.get().strip()
+        other = self._compare_source.get().strip()
+        if not source or not other:
+            self._show_error("Choose two assessment JSON reports.")
+            return
+        try:
+            comparison = compare_assessments(Path(source), Path(other))
+        except (OSError, ValueError, TypeError) as exc:
+            self._show_error(f"{type(exc).__name__}: {exc}")
+            return
+        self._status.configure(text=f"Comparison: {len(comparison['changes'])} differences")
+        self._set_output(json.dumps(comparison, indent=2))
 
     def _export(self) -> None:
         source = self._source.get().strip()

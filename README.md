@@ -118,13 +118,18 @@ Capture observes one synchronous receive path, not an independent continuous
 watchdog. Artifact validation checks hashes and consistency only, not replay
 equivalence or authenticity. The optional read-only assessment profile can
 restrict services/DIDs, case count and duration, and disable malformed-length
-reads; bounded DTC reads (SID 0x19) are opt-in and require profile permission.
+reads; bounded DTC (SID 0x19) and scaling-data (SID 0x24) reads are opt-in and
+require profile permission. Case reports list optional queries omitted by budget.
 The GUI's Plugin Management tab can save a new YAML profile with a selected
 set of built-in plugins; it does not load external plugins or change the active
 session. Transport Configuration can save CAN interface, channel, bitrate,
 timing, target IDs and ISO-TP addressing edits to a new YAML profile without
 connecting or changing the running GUI. Restart the GUI with the saved profile
 to use it.
+Simulation Profile can save synthetic DID/DTC data in a new YAML profile.
+The assessment tab and `uds-sec assess --mode simulation --preview` show the
+planned requests without opening a transport; the Reporting Dashboard can
+compare two existing assessment reports by request and occurrence.
 Reporting Dashboard can re-export an existing JSON report to JSON, HTML,
 Markdown, CSV and optional PDF in a new output folder. For assessment reports
 it can compare linked artifact hashes, but this does not prove authenticity.
@@ -315,6 +320,44 @@ See [native plugin and replay usage](docs/PLUGINS.md#additional-native-async-plu
 - src/uds_security_platform/cli: command-line entrypoint.
 
 ## Installation
+
+### Project-local Python (Windows, macOS and Linux)
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first, then
+run the following commands from the project directory. The first run downloads
+the Python version pinned in `.python-version` and the dependencies locked in
+`uv.lock`. Both the Python installation and virtual environment are stored under
+the ignored `.local-env` directory; existing `.venv` and `venv` folders are not
+modified.
+
+Windows PowerShell:
+
+```powershell
+$env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location) '.local-env\python'
+$env:UV_PROJECT_ENVIRONMENT = Join-Path (Get-Location) '.local-env\venv'
+$env:UV_CACHE_DIR = Join-Path (Get-Location) '.local-env\cache'
+uv sync --locked --all-extras --managed-python
+.\.local-env\venv\Scripts\python.exe -m pytest
+```
+
+macOS or Linux:
+
+```sh
+export UV_PYTHON_INSTALL_DIR="$PWD/.local-env/python"
+export UV_PROJECT_ENVIRONMENT="$PWD/.local-env/venv"
+export UV_CACHE_DIR="$PWD/.local-env/cache"
+uv sync --locked --all-extras --managed-python
+./.local-env/venv/bin/python -m pytest
+```
+
+After setup, running the virtual-environment Python does not require the Python
+installation used to install uv. A sandbox must permit access to `.local-env`,
+the project and any test inputs/outputs. The runtime still uses operating-system
+libraries, and virtual environments contain absolute paths: recreate the
+environment on each machine or after moving the project. Initial setup requires
+network access; platform and hardware support can vary.
+
+### Standard Python installation
 
 1. Install runtime dependencies:
 

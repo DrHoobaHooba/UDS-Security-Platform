@@ -6,7 +6,10 @@ from pathlib import Path
 
 from uds_security_platform.client import ECUClient, IsoTpTransportAdapter
 from uds_security_platform.config.models import AppConfig
-from uds_security_platform.integration.simulation import SimulatedEcuTransport
+from uds_security_platform.integration.simulation import (
+    SimulatedEcuTransport,
+    simulation_did_values,
+)
 from uds_security_platform.protocol.uds.description import load_description
 from uds_security_platform.transport.models import IsoTpChannelConfig
 
@@ -29,14 +32,18 @@ def create_simulated_client(config: AppConfig) -> ECUClient:
         n_bs_timeout_s=n_bs_timeout_s,
         n_cr_timeout_s=n_cr_timeout_s,
     )
-    transport = SimulatedEcuTransport(channel)
+    description = None
     if config.description.file:
         description = load_description(
             Path(config.description.file),
             variant=config.description.variant,
             services=config.description.services,
         )
-        transport.dids = description.simulation_values(target.dids)
+    transport = SimulatedEcuTransport(
+        channel,
+        did_values=simulation_did_values(config, description),
+        dtcs=config.simulation.decoded_dtcs(),
+    )
     return ECUClient(transport=IsoTpTransportAdapter(
         transport,
         channel,
