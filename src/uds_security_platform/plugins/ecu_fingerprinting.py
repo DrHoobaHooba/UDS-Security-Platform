@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
 
-from uds_security_platform.attacks.ecu_fingerprinting import ECUFingerprintEngine, profile_to_dict
 from uds_security_platform.core.models import PluginResult
 from uds_security_platform.plugins.base import PluginContext, PluginMetadata
 from uds_security_platform.plugins.interfaces import AttackPlugin
-from uds_security_platform.reporting.base import ReporterInterface
-from uds_security_platform.reporting.ecu_fingerprint_reporter import ECUFingerprintReporter
 
 
 @dataclass(slots=True)
@@ -38,7 +34,7 @@ class ECUFingerprintingConfig:
 
 
 class ECUFingerprintingAttackPlugin(AttackPlugin):
-    """Plugin that generates ECU fingerprint profiles and exportable reports."""
+    """Collect configured fingerprint probes as a canonical async campaign."""
 
     metadata = PluginMetadata(
         plugin_id="ecu_fingerprinting.attack",
@@ -49,12 +45,9 @@ class ECUFingerprintingAttackPlugin(AttackPlugin):
             "collect-response-timing",
             "collect-software-identifiers",
             "collect-hardware-identifiers",
-            "collect-bootloader-indicators",
-            "generate-fingerprint-profile",
             "json-report",
             "html-report",
-            "markdown-report",
-            "reporting-engine-integration",
+            "async-campaign-execution",
         ],
     )
 
@@ -66,68 +59,29 @@ class ECUFingerprintingAttackPlugin(AttackPlugin):
         if sender is None:
             raise ValueError("PluginContext.values must include 'request_sender'")
         if not callable(sender):
-            raise ValueError("PluginContext.values['request_sender'] must be callable")
+            raise TypeError("PluginContext.values['request_sender'] must be callable")
 
     def setup(self, context: PluginContext) -> None:
-        """No-op setup; reporter creates output directory."""
+        """No-op setup; the shared async campaign runtime owns persistence."""
+
+    async def execute_async(self, context: PluginContext) -> PluginResult:
+        from .async_execution import checked_values, execute_request_plan
+
+        sessions = checked_values(self.config.session_types, 127, "session_types")
+        services = checked_values(self.config.service_ids, 255, "service_ids")
+        dids = checked_values(
+            list(dict.fromkeys([*self.config.software_dids, *self.config.hardware_dids])),
+            0xFFFF, "identifier DIDs",
+        )
+        payloads = (
+            [bytes([0x10, session]) for session in sessions]
+            + [bytes([sid]) for sid in services]
+            + [b"\x22" + did.to_bytes(2, "big") for did in dids]
+        )
+        return await execute_request_plan(
+            self.metadata, context, payloads, output_dir=self.config.output_dir,
+            report_basename=self.config.report_basename,
+        )
 
     def teardown(self, context: PluginContext) -> None:
         """No-op teardown."""
-
-    def execute(self, context: PluginContext) -> PluginResult:
-        self.validate(context)
-
-        sender = context.values["request_sender"]
-        engine = ECUFingerprintEngine(
-            request_sender=sender,
-            session_types=list(self.config.session_types),
-            service_ids=list(self.config.service_ids),
-            software_dids=dict(self.config.software_dids),
-            hardware_dids=dict(self.config.hardware_dids),
-        )
-
-        profile = engine.generate_profile()
-        profile_dict = profile_to_dict(profile)
-
-        report_document: dict[str, Any] = {
-            "summary": {
-                "completed_stages": len(profile.probes),
-                "failed_stages": sum(1 for probe in profile.probes if probe.status == "error"),
-                "findings": len(profile.supported_services) + len(profile.supported_sessions),
-            },
-            "fingerprint": profile_dict,
-        }
-
-        reporter = self._resolve_reporter(context)
-        artifacts = reporter.generate(report_document)
-
-        return PluginResult(
-            plugin_id=self.metadata.plugin_id,
-            success=True,
-            data={
-                "fingerprint": profile_dict,
-                "report_document": report_document,
-                "artifacts": {artifact.format_name: artifact.output_path for artifact in artifacts},
-            },
-            warnings=self._build_warnings(profile_dict),
-        )
-
-    def _resolve_reporter(self, context: PluginContext) -> ReporterInterface:
-        reporter = context.values.get("reporter")
-        if reporter is None:
-            output_dir = context.values.get("output_dir", self.config.output_dir)
-            return ECUFingerprintReporter(output_dir=str(output_dir), basename=self.config.report_basename)
-
-        if not isinstance(reporter, ReporterInterface):
-            raise ValueError("PluginContext.values['reporter'] must implement ReporterInterface")
-        return reporter
-
-    @staticmethod
-    def _build_warnings(profile: dict[str, Any]) -> list[str]:
-        warnings: list[str] = []
-        boot = profile.get("bootloader_indicators", {})
-        if boot.get("probable_bootloader_present"):
-            warnings.append("Bootloader-like capabilities detected")
-        if len(profile.get("supported_services", [])) < 3:
-            warnings.append("Low service coverage; fingerprint confidence may be reduced")
-        return warnings

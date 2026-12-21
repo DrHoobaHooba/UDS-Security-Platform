@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Callable
-
 import tkinter as tk
+from collections.abc import Callable
+from dataclasses import dataclass
 from tkinter import ttk
 
+from uds_security_platform.config.models import AppConfig
 
-TabFactory = Callable[[ttk.Frame], ttk.Frame]
+from .assessment_tab import AssessmentTab
+from .can_monitor_tab import CanMonitorTab
+from .plugin_launcher_tab import PluginLauncherTab
+from .plugin_management_tab import PluginManagementTab
+from .reporting_dashboard_tab import ReportingDashboardTab
+from .request_console_tab import RequestConsoleTab
+from .results_tab import ResultsTab
+from .transport_configuration_tab import TransportConfigurationTab
+
+TabFactory = Callable[[tk.Misc], ttk.Frame]
 
 
 @dataclass(slots=True)
@@ -37,39 +46,17 @@ class TabRegistry:
         return sorted(self._tabs.values(), key=lambda item: (item.order, item.title))
 
 
-class PlaceholderTab(ttk.Frame):
-    """Simple placeholder view used in the initial GUI shell milestone."""
-
-    def __init__(self, parent: ttk.Frame, title: str, description: str) -> None:
-        super().__init__(parent)
-
-        title_label = ttk.Label(self, text=title, style="App.Heading.TLabel")
-        title_label.pack(anchor=tk.W, padx=16, pady=(16, 8))
-
-        description_label = ttk.Label(
-            self,
-            text=description,
-            wraplength=900,
-            justify=tk.LEFT,
-            style="App.Body.TLabel",
-        )
-        description_label.pack(anchor=tk.W, padx=16, pady=(0, 16))
-
-
-def create_default_tab_registry() -> TabRegistry:
+def create_default_tab_registry(config: AppConfig | None = None) -> TabRegistry:
     """Create default navigation tabs for all major platform areas."""
     registry = TabRegistry()
+    runtime_config = config or AppConfig()
 
     registry.register(
         TabDefinition(
             tab_id="plugin_management",
             title="Plugin Management",
             order=10,
-            factory=lambda parent: PlaceholderTab(
-                parent,
-                title="Plugin Management",
-                description="Manage loaded plugins, versions, dependency state, and activation order.",
-            ),
+            factory=lambda parent: PluginManagementTab(parent, runtime_config),
         )
     )
     registry.register(
@@ -77,11 +64,7 @@ def create_default_tab_registry() -> TabRegistry:
             tab_id="transport_configuration",
             title="Transport Configuration",
             order=20,
-            factory=lambda parent: PlaceholderTab(
-                parent,
-                title="Transport Configuration",
-                description="Configure CAN adapter settings, channel selection, bitrate, and timing profiles.",
-            ),
+            factory=lambda parent: TransportConfigurationTab(parent, runtime_config),
         )
     )
     registry.register(
@@ -89,11 +72,7 @@ def create_default_tab_registry() -> TabRegistry:
             tab_id="live_can_monitor",
             title="Live CAN Monitor",
             order=30,
-            factory=lambda parent: PlaceholderTab(
-                parent,
-                title="Live CAN Monitor",
-                description="Observe incoming and outgoing CAN traffic with live decode and filtering controls.",
-            ),
+            factory=lambda parent: CanMonitorTab(parent, runtime_config),
         )
     )
     registry.register(
@@ -101,11 +80,15 @@ def create_default_tab_registry() -> TabRegistry:
             tab_id="uds_request_console",
             title="UDS Request Console",
             order=40,
-            factory=lambda parent: PlaceholderTab(
-                parent,
-                title="UDS Request Console",
-                description="Send custom UDS requests, inspect responses, and execute scripted request sequences.",
-            ),
+            factory=lambda parent: RequestConsoleTab(parent, runtime_config),
+        )
+    )
+    registry.register(
+        TabDefinition(
+            tab_id="read_only_assessment",
+            title="Read-only Assessment",
+            order=45,
+            factory=lambda parent: AssessmentTab(parent, runtime_config),
         )
     )
     registry.register(
@@ -113,11 +96,7 @@ def create_default_tab_registry() -> TabRegistry:
             tab_id="attack_launcher",
             title="Attack Launcher",
             order=50,
-            factory=lambda parent: PlaceholderTab(
-                parent,
-                title="Attack Launcher",
-                description="Select and run attack plugins with configurable campaign parameters.",
-            ),
+            factory=lambda parent: PluginLauncherTab(parent, runtime_config),
         )
     )
     registry.register(
@@ -125,11 +104,7 @@ def create_default_tab_registry() -> TabRegistry:
             tab_id="results_viewer",
             title="Results Viewer",
             order=60,
-            factory=lambda parent: PlaceholderTab(
-                parent,
-                title="Results Viewer",
-                description="Review findings, request traces, timelines, and decoded artifacts from completed runs.",
-            ),
+            factory=lambda parent: ResultsTab(parent, runtime_config),
         )
     )
     registry.register(
@@ -137,11 +112,7 @@ def create_default_tab_registry() -> TabRegistry:
             tab_id="reporting_dashboard",
             title="Reporting Dashboard",
             order=70,
-            factory=lambda parent: PlaceholderTab(
-                parent,
-                title="Reporting Dashboard",
-                description="Generate and manage JSON, HTML, Markdown, CSV, and future PDF report exports.",
-            ),
+            factory=lambda parent: ReportingDashboardTab(parent, runtime_config),
         )
     )
 

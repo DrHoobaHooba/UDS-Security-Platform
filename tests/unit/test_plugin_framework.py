@@ -31,7 +31,7 @@ class GoodAttackPlugin(AttackPlugin):
     def teardown(self, context: PluginContext) -> None:
         pass
 
-    def execute(self, context: PluginContext) -> PluginResult:
+    async def execute_async(self, context: PluginContext) -> PluginResult:
         return PluginResult(plugin_id=self.metadata.plugin_id, success=True, data={"ok": True})
 
 
@@ -47,7 +47,7 @@ class FailingAttackPlugin(AttackPlugin):
     def teardown(self, context: PluginContext) -> None:
         pass
 
-    def execute(self, context: PluginContext) -> PluginResult:
+    async def execute_async(self, context: PluginContext) -> PluginResult:
         raise RuntimeError("boom")
 
 
@@ -127,7 +127,7 @@ class DepBasePlugin(AttackPlugin):
     def teardown(self, context: PluginContext) -> None:
         pass
 
-    def execute(self, context: PluginContext) -> PluginResult:
+    async def execute_async(self, context: PluginContext) -> PluginResult:
         return PluginResult(plugin_id=self.metadata.plugin_id, success=True)
 
 
@@ -148,7 +148,7 @@ class DepConsumerPlugin(AttackPlugin):
     def teardown(self, context: PluginContext) -> None:
         pass
 
-    def execute(self, context: PluginContext) -> PluginResult:
+    async def execute_async(self, context: PluginContext) -> PluginResult:
         return PluginResult(plugin_id=self.metadata.plugin_id, success=True)
 
 
@@ -169,7 +169,7 @@ class IncompatibleApiPlugin(AttackPlugin):
     def teardown(self, context: PluginContext) -> None:
         pass
 
-    def execute(self, context: PluginContext) -> PluginResult:
+    async def execute_async(self, context: PluginContext) -> PluginResult:
         return PluginResult(plugin_id=self.metadata.plugin_id, success=True)
 
 
@@ -200,7 +200,7 @@ def test_dynamic_file_loading(tmp_path: Path) -> None:
         "        pass\n"
         "    def teardown(self, context: PluginContext) -> None:\n"
         "        pass\n"
-        "    def execute(self, context: PluginContext) -> PluginResult:\n"
+        "    async def execute_async(self, context: PluginContext) -> PluginResult:\n"
         "        return PluginResult(plugin_id=self.metadata.plugin_id, success=True)\n",
         encoding="utf-8",
     )
@@ -228,18 +228,20 @@ def test_version_management_and_dependency_validation() -> None:
     assert "dep.consumer" in errors
 
 
-def test_failure_isolation_for_attack_plugin() -> None:
+@pytest.mark.asyncio
+async def test_failure_isolation_for_attack_plugin() -> None:
     """Plugin failures should be isolated and returned as structured errors."""
     registry = PluginRegistry()
     registry.register(FailingAttackPlugin())
 
-    result = registry.execute_attack("failing.attack", PluginContext(values={}))
+    result = await registry.execute_attack_async("failing.attack", PluginContext(values={}))
 
     assert not result.success
     assert "RuntimeError" in (result.error or "")
 
 
-def test_plugin_type_execution_paths() -> None:
+@pytest.mark.asyncio
+async def test_plugin_type_execution_paths() -> None:
     """Registry should execute all plugin types through isolated wrappers."""
     registry = PluginRegistry()
     registry.register(GoodAttackPlugin())
@@ -250,7 +252,7 @@ def test_plugin_type_execution_paths() -> None:
 
     ctx = PluginContext(values={})
 
-    attack = registry.execute_attack("good.attack", ctx)
+    attack = await registry.execute_attack_async("good.attack", ctx)
     assert attack.success
     assert isinstance(attack.output, PluginResult)
 

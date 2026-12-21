@@ -8,6 +8,7 @@ Provides professional-grade fuzzing capabilities with:
 - Multi-detector anomaly detection
 """
 
+from .async_runner import AsyncCampaignRunner
 from .campaign import (
     Campaign,
     CampaignConfig,
@@ -57,10 +58,15 @@ from .mutation import (
     ServiceIdMutationStrategy,
     TruncateStrategy,
 )
+from .replay import SequenceMinimizer, replay_campaign, replay_cases
 
 __all__ = [
     # Campaign management
     "Campaign",
+    "AsyncCampaignRunner",
+    "SequenceMinimizer",
+    "replay_campaign",
+    "replay_cases",
     "CampaignConfig",
     "CampaignManager",
     "CampaignStatus",

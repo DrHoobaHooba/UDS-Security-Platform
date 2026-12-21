@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 
+import pytest
+
 from uds_security_platform.attacks.routine_control import RoutineControlTestEngine
 from uds_security_platform.plugins.base import PluginContext
 from uds_security_platform.plugins.routine_control import (
@@ -76,8 +78,9 @@ def test_routine_engine_execution_capture_and_categorization() -> None:
     assert "unsupported" in by_id[0x1004].categories
 
 
-def test_routine_plugin_generates_structured_findings_and_reports(tmp_path) -> None:
-    """Plugin should output structured findings and exportable report artifacts."""
+@pytest.mark.asyncio
+async def test_routine_plugin_runs_bounded_canonical_async_campaign(tmp_path) -> None:
+    """Plugin should capture explicit routine requests in a canonical campaign."""
     config = RoutineControlTestConfig(
         use_common_routine_ids=False,
         custom_ranges=[(0x1001, 0x1003)],
@@ -85,40 +88,63 @@ def test_routine_plugin_generates_structured_findings_and_reports(tmp_path) -> N
         sub_functions=[0x01, 0x02, 0x03],
         output_dir=str(tmp_path),
         report_basename="routine_test",
-        findings_filename="routine_findings.json",
-        capture_filename="routine_captures.json",
     )
     plugin = RoutineControlAttackPlugin(config=config)
+    requests: list[bytes] = []
 
-    result = plugin.execute(
-        PluginContext(values={"request_sender": _routine_sender, "output_dir": str(tmp_path)})
-    )
+    async def sender(request: bytes) -> bytes:
+        requests.append(request)
+        return _routine_sender(request)
+
+    result = await plugin.execute_async(PluginContext(values={
+        "request_sender": sender,
+        "mode": "simulation",
+        "output_dir": str(tmp_path),
+        "execution_limits": {
+            "max_cases": 12,
+            "timeout_per_case_ms": 1000,
+            "max_duration_s": 5,
+        },
+    }))
 
     assert result.success
-    artifacts = result.data["artifacts"]
-
+    assert not hasattr(plugin, "execute")
+    assert len(requests) == 12
     json_path = tmp_path / "routine_test.json"
     html_path = tmp_path / "routine_test.html"
-    findings_path = tmp_path / "routine_findings.json"
-    captures_path = tmp_path / "routine_captures.json"
-
-    assert artifacts["json"] == str(json_path)
-    assert artifacts["html"] == str(html_path)
-    assert artifacts["findings"] == str(findings_path)
-    assert artifacts["captures"] == str(captures_path)
-
     assert json_path.exists()
     assert html_path.exists()
-    assert findings_path.exists()
-    assert captures_path.exists()
-
     report = json.loads(json_path.read_text(encoding="utf-8"))
-    assert report["summary"]["total_routines"] == 4
-    assert report["summary"]["total_exchanges"] == 12
-    assert report["summary"]["category_counts"]["supported"] == 2
-    assert report["summary"]["category_counts"]["conditional"] == 1
-    assert report["summary"]["category_counts"]["unsupported"] == 1
+    assert report["schema_version"] == 2
+    assert report["campaign"]["status"] == "completed"
+    records = report["campaign"]["results"]
+    assert [bytes.fromhex(item["request_hex"]) for item in records] == requests
+    assert sum(item["status"] == "supported" for item in records) == 4
+    assert sum(item["status"] == "conditional" for item in records) == 3
+    assert sum(item["status"] == "unsupported" for item in records) == 5
+    assert result.data["artifacts"]["json"] == str(json_path)
+    assert result.data["artifacts"]["html"] == str(html_path)
 
-    finding_1001 = next(item for item in report["findings"] if item["routine_hex"] == "0x1001")
-    assert "executable" in finding_1001["categories"]
-    assert "0x01" in finding_1001["supported_subfunctions"]
+
+@pytest.mark.asyncio
+async def test_routine_plugin_rejects_oversized_plan_before_sending(tmp_path) -> None:
+    """Routine plans over the shared campaign cap fail before any request."""
+    plugin = RoutineControlAttackPlugin(RoutineControlTestConfig(
+        use_common_routine_ids=False,
+        custom_ranges=[(0x0000, 0x0FFF)],
+        sub_functions=[0x01, 0x02, 0x03],
+        output_dir=str(tmp_path),
+    ))
+    requests = []
+
+    async def sender(request: bytes) -> bytes:
+        requests.append(request)
+        return _routine_sender(request)
+
+    with pytest.raises(ValueError, match="10000 cases"):
+        await plugin.execute_async(PluginContext({
+            "request_sender": sender,
+            "mode": "simulation",
+            "output_dir": str(tmp_path),
+        }))
+    assert requests == []

@@ -8,6 +8,9 @@ and thread-safe sharing.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
+
+IsoTpAddressingMode = Literal["normal", "extended", "mixed"]
 
 
 @dataclass(slots=True)
@@ -49,6 +52,7 @@ class CanConnectionConfig:
     fd: bool = False
     data_bitrate: int | None = None
     receive_own_messages: bool = False
+    passive: bool = False
 
 
 @dataclass(slots=True)
@@ -81,6 +85,8 @@ class IsoTpChannelConfig:
         max_payload_size: Maximum supported ISO-TP payload length in bytes.
             Standard ISO-TP supports up to 4095 bytes (12-bit length field).
             Some implementations may limit this. Default: 4095.
+        n_bs_timeout_s: Optional maximum wait for each flow-control frame, including
+            after a WAIT frame. The overall send timeout still applies.
 
     Note:
         The tx_id and rx_id are from the perspective of this node. For a node pair:
@@ -103,3 +109,9 @@ class IsoTpChannelConfig:
     st_min_ms: int = 0
     timeout_s: float = 1.0
     max_payload_size: int = 4095
+    max_wait_frames: int = 3
+    tx_address: int | None = None
+    rx_address: int | None = None
+    n_cr_timeout_s: float | None = None
+    addressing_mode: IsoTpAddressingMode | None = None
+    n_bs_timeout_s: float | None = None

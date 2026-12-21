@@ -29,6 +29,40 @@ class AppShell(tk.Tk):
         self._build_layout()
         self._populate_navigation_and_tabs()
         self._refresh_status()
+        self._closing = False
+        self.protocol("WM_DELETE_WINDOW", self._request_close)
+
+    def _request_close(self) -> None:
+        self._closing = True
+        active = [
+            frame for frame in self._tab_frames.values()
+            if self._tab_is_running(frame)
+        ]
+        for frame in active:
+            cancel = getattr(frame, "cancel", None)
+            if callable(cancel):
+                cancel()
+        if active:
+            self._status_label.configure(text="Waiting for active I/O to finish before closing...")
+            self.after(100, self._finish_close)
+        else:
+            self.destroy()
+
+    def _finish_close(self) -> None:
+        if not self._closing:
+            return
+        if any(
+            self._tab_is_running(frame)
+            for frame in self._tab_frames.values()
+        ):
+            self.after(100, self._finish_close)
+            return
+        self.destroy()
+
+    @staticmethod
+    def _tab_is_running(frame: ttk.Frame) -> bool:
+        is_running = getattr(frame, "is_running", None)
+        return bool(is_running()) if callable(is_running) else False
 
     def _build_layout(self) -> None:
         container = ttk.Frame(self, style="App.TFrame")

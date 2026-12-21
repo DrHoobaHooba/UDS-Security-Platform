@@ -24,14 +24,14 @@ class TestECUClient:
 
     async def test_create_client(self) -> None:
         """Test creating ECU client."""
-        client = ECUClient()
+        client = ECUClient(transport=MockTransportAdapter())
         
         assert not client.is_connected()
         assert client.transport is not None
 
     async def test_connect_disconnect(self) -> None:
         """Test connecting and disconnecting."""
-        client = ECUClient()
+        client = ECUClient(transport=MockTransportAdapter())
         
         assert not client.is_connected()
         
@@ -47,7 +47,7 @@ class TestECUClient:
         
         def session_handler(request: bytes) -> bytes:
             if request[0] == 0x10:
-                return b"\x50\x03\x03\xE8\x27\x10"
+                return b"\x50" + request[1:2] + b"\x03\xE8\x03\xE8"
             return b"\x7E\x00"
         
         transport.set_response_handler(session_handler)
@@ -69,7 +69,7 @@ class TestECUClient:
         
         def handler(request: bytes) -> bytes:
             if request[0] == 0x10:
-                return b"\x50\x03\x03\xE8\x27\x10"
+                return b"\x50" + request[1:2] + b"\x03\xE8\x03\xE8"
             return b"\x7E\x00"
         
         transport.set_response_handler(handler)
@@ -90,7 +90,7 @@ class TestECUClient:
         
         def handler(request: bytes) -> bytes:
             if request[0] == 0x10:
-                return b"\x50\x03\x03\xE8\x27\x10"
+                return b"\x50" + request[1:2] + b"\x03\xE8\x03\xE8"
             elif request[0] == 0x27 and request[1] == 0x01:
                 return b"\x67\x12\x34\x56\x78"
             elif request[0] == 0x27 and request[1] == 0x02:
@@ -150,14 +150,14 @@ class TestECUClient:
 
     async def test_send_request_not_connected(self) -> None:
         """Test sending request without connection."""
-        client = ECUClient()
+        client = ECUClient(transport=MockTransportAdapter())
         
         with pytest.raises(ECUClientError, match="not connected"):
             await client.send_request_sync(b"\x22\x00\x01")
 
     async def test_open_session_not_connected(self) -> None:
         """Test opening session without connection."""
-        client = ECUClient()
+        client = ECUClient(transport=MockTransportAdapter())
         
         with pytest.raises(ECUClientError, match="not connected"):
             await client.open_session()
@@ -198,7 +198,7 @@ class TestECUClient:
         
         def handler(request: bytes) -> bytes:
             if request[0] == 0x10:
-                return b"\x50\x03\x03\xE8\x27\x10"
+                return b"\x50" + request[1:2] + b"\x03\xE8\x03\xE8"
             return b"\x7E\x00"
         
         transport.set_response_handler(handler)
@@ -245,8 +245,8 @@ class TestECUClient:
 
     async def test_concurrent_sessions(self) -> None:
         """Test multiple client instances."""
-        client1 = ECUClient()
-        client2 = ECUClient()
+        client1 = ECUClient(transport=MockTransportAdapter())
+        client2 = ECUClient(transport=MockTransportAdapter())
         
         await client1.connect()
         await client2.connect()

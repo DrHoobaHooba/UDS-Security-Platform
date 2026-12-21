@@ -20,7 +20,7 @@ class TestSessionManager:
     async def test_create_session_manager(self) -> None:
         """Test creating session manager."""
         async def dummy_send(payload: bytes) -> bytes:
-            return b"\x50\x03\x03\xE8\x27\x10"
+            return b"\x50" + payload[1:2] + b"\x03\xE8\x03\xE8"
         
         manager = SessionManager(dummy_send)
         
@@ -31,7 +31,7 @@ class TestSessionManager:
         """Test opening a session."""
         async def dummy_send(payload: bytes) -> bytes:
             if payload[0] == 0x10:
-                return b"\x50\x03\x03\xE8\x27\x10"
+                return b"\x50" + payload[1:2] + b"\x03\xE8\x03\xE8"
             return b"\x7E\x00"
         
         manager = SessionManager(dummy_send)
@@ -46,7 +46,7 @@ class TestSessionManager:
         """Test closing a session."""
         async def dummy_send(payload: bytes) -> bytes:
             if payload[0] == 0x10:
-                return b"\x50\x03\x03\xE8\x27\x10"
+                return b"\x50" + payload[1:2] + b"\x03\xE8\x03\xE8"
             elif payload[0] == 0x10 and payload[1] == 0x01:
                 return b"\x50\x01\x03\xE8\x27\x10"
             return b"\x7E\x00"
@@ -72,7 +72,7 @@ class TestSessionManager:
         """Test session open timeout."""
         async def dummy_send(payload: bytes) -> bytes:
             await asyncio.sleep(10.0)
-            return b"\x50\x03\x03\xE8\x27\x10"
+            return b"\x50" + payload[1:2] + b"\x03\xE8\x03\xE8"
         
         manager = SessionManager(dummy_send)
         
@@ -83,7 +83,7 @@ class TestSessionManager:
         """Test getting session info."""
         async def dummy_send(payload: bytes) -> bytes:
             if payload[0] == 0x10:
-                return b"\x50\x03\x03\xE8\x27\x10"
+                return b"\x50" + payload[1:2] + b"\x03\xE8\x03\xE8"
             return b"\x7E\x00"
         
         manager = SessionManager(dummy_send)
@@ -99,20 +99,22 @@ class TestSessionManager:
         assert info.is_active
         assert info.session_type == 0x03
 
-    async def test_session_age(self) -> None:
+    async def test_session_age(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test session age calculation."""
         async def dummy_send(payload: bytes) -> bytes:
             if payload[0] == 0x10:
-                return b"\x50\x03\x03\xE8\x27\x10"
+                return b"\x50" + payload[1:2] + b"\x03\xE8\x03\xE8"
             return b"\x7E\x00"
         
         manager = SessionManager(dummy_send)
         
         await manager.open_session()
-        await asyncio.sleep(0.1)
+        monkeypatch.setattr("time.perf_counter", lambda: manager._activated_monotonic + 0.125)
+        monkeypatch.setattr("time.time", lambda: 0.0)
         
         age = manager.get_session_age_ms()
-        assert age >= 100  # At least 100ms
+        assert age == pytest.approx(125.0)
+        await manager.close_session()
 
     async def test_tester_present_periodic(self) -> None:
         """Test periodic TesterPresent."""
@@ -121,7 +123,7 @@ class TestSessionManager:
         async def dummy_send(payload: bytes) -> bytes:
             requests.append(payload)
             if payload[0] == 0x10:
-                return b"\x50\x03\x03\xE8\x27\x10"
+                return b"\x50" + payload[1:2] + b"\x03\xE8\x03\xE8"
             elif payload[0] == 0x3E:
                 return b"\x7E\x00"
             return b"\x7E\x00"
@@ -143,7 +145,7 @@ class TestSessionManager:
         """Test thread-safe concurrent operations."""
         async def dummy_send(payload: bytes) -> bytes:
             if payload[0] == 0x10:
-                return b"\x50\x03\x03\xE8\x27\x10"
+                return b"\x50" + payload[1:2] + b"\x03\xE8\x03\xE8"
             return b"\x7E\x00"
         
         manager = SessionManager(dummy_send)

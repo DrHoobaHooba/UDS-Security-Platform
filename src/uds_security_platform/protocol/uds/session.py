@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import math
 import time
 from threading import RLock
 from typing import Optional
 
 from uds_security_platform.protocol.uds.constants import (
-    DiagnosticSessionType,
     SESSION_TIMEOUT_MS,
+    DiagnosticSessionType,
 )
 from uds_security_platform.protocol.uds.exceptions import (
     UDSSessionError,
@@ -26,9 +27,12 @@ class DiagnosticSessionManager:
     operations against session requirements.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, timeout_ms: float = SESSION_TIMEOUT_MS) -> None:
         """Initialize session manager."""
         self._logger = get_logger(__name__)
+        if not math.isfinite(timeout_ms) or timeout_ms <= 0:
+            raise ValueError("session inactivity timeout must be finite and positive")
+        self.timeout_ms = timeout_ms
         self._lock = RLock()
         self._session: Optional[SessionInfo] = None
         self._session_start_time: Optional[float] = None
@@ -130,7 +134,7 @@ class DiagnosticSessionManager:
                 self._session = None
                 self._session_start_time = None
                 raise UDSSessionTimeoutError(
-                    f"Session timed out after {SESSION_TIMEOUT_MS}ms"
+                    f"Session timed out after {self.timeout_ms}ms"
                 )
 
             return self._session
@@ -172,4 +176,4 @@ class DiagnosticSessionManager:
             return False
 
         elapsed_ms = (time.monotonic() - self._session_start_time) * 1000
-        return elapsed_ms > SESSION_TIMEOUT_MS
+        return elapsed_ms > self.timeout_ms

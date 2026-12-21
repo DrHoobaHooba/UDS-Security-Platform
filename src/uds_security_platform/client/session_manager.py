@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Optional
 
 from uds_security_platform.core import ProtocolError
 from uds_security_platform.protocol.uds.constants import DiagnosticSessionType
 from uds_security_platform.protocol.uds.session import DiagnosticSessionManager
+from uds_security_platform.protocol.uds.transaction import session_timing
 from uds_security_platform.utils.logging import get_logger
-
 
 logger = get_logger(__name__)
 
@@ -26,6 +28,8 @@ class SessionInfo:
     p2_ms: int = 1000
     p2_star_ms: int = 10000
     activated_at: float = 0.0
+    last_tester_present_at: float | None = None
+    tester_present_error: str | None = None
 
 
 class SessionError(ProtocolError):
@@ -39,7 +43,7 @@ class SessionManager:
 
     def __init__(
         self,
-        send_request: callable,
+        send_request: Callable[[bytes], Awaitable[bytes]],
         tester_present_interval_ms: int = 3000,
         session_timeout_ms: int = 5000,
     ) -> None:
@@ -50,13 +54,20 @@ class SessionManager:
             tester_present_interval_ms: TesterPresent send interval.
             session_timeout_ms: Session inactivity timeout.
         """
+        if (
+            not math.isfinite(tester_present_interval_ms) or tester_present_interval_ms <= 0
+            or not math.isfinite(session_timeout_ms) or session_timeout_ms <= 0
+            or tester_present_interval_ms >= session_timeout_ms
+        ):
+            raise ValueError("TesterPresent interval must be positive and below the session timeout")
         self.send_request = send_request
         self.tester_present_interval_ms = tester_present_interval_ms
         self.session_timeout_ms = session_timeout_ms
         self.info = SessionInfo()
-        self._manager = DiagnosticSessionManager()
+        self._manager = DiagnosticSessionManager(timeout_ms=session_timeout_ms)
         self._tester_present_task: Optional[asyncio.Task[None]] = None
         self._lock = asyncio.Lock()
+        self._activated_monotonic = 0.0
 
     async def open_session(
         self,
@@ -74,6 +85,14 @@ class SessionManager:
             SessionError: If session opening fails.
         """
         async with self._lock:
+            if type(session_type) is not int and not isinstance(session_type, DiagnosticSessionType):
+                raise SessionError("session type must be an integer")
+            if not 1 <= session_type <= 0x7F:
+                raise SessionError("session type must be in [1, 127] without suppression")
+            await self._stop_tester_present()
+            self.info.is_active = False
+            self.info.session_type = None
+            self._manager.deactivate_session()
             # Build and send DiagnosticSessionControl request (0x10)
             request = bytes([0x10, session_type])
 
@@ -88,13 +107,8 @@ class SessionManager:
                     timeout=5.0,
                 )
 
-                # Parse response: [0x50, session_type, P2_ms_hi, P2_ms_lo, P2*_ms_hi, P2*_ms_lo]
-                if len(response) < 6 or response[0] != 0x50:
-                    raise SessionError(f"Invalid session response: {response.hex()}")
-
+                p2_ms, p2_star_ms = session_timing(request, response)
                 response_session_type = response[1]
-                p2_ms = int.from_bytes(response[2:4], byteorder="big")
-                p2_star_ms = int.from_bytes(response[4:6], byteorder="big")
 
                 # Activate session in internal manager
                 self._manager.activate_session(
@@ -109,6 +123,9 @@ class SessionManager:
                 self.info.p2_ms = p2_ms
                 self.info.p2_star_ms = p2_star_ms
                 self.info.activated_at = time.time()
+                self._activated_monotonic = time.perf_counter()
+                self.info.tester_present_error = None
+                self.info.last_tester_present_at = None
 
                 logger.info(
                     "Diagnostic session opened",
@@ -120,7 +137,8 @@ class SessionManager:
                 )
 
                 # Start TesterPresent task
-                await self._start_tester_present()
+                if session_type != DiagnosticSessionType.DefaultSession:
+                    await self._start_tester_present()
 
                 return self.info
 
@@ -150,8 +168,7 @@ class SessionManager:
                         timeout=5.0,
                     )
 
-                    if response[0] != 0x50:
-                        raise SessionError(f"Invalid close response: {response.hex()}")
+                    session_timing(request, response)
 
                 # Deactivate in internal manager
                 self._manager.deactivate_session()
@@ -167,9 +184,12 @@ class SessionManager:
                 raise SessionError("Session close timeout")
             except Exception as exc:
                 logger.error(f"Session close error: {exc}")
-                # Still mark as closed even if error occurs
+                raise SessionError(f"Session close failed; target session unknown: {exc}") from exc
+            finally:
                 self.info.is_active = False
                 self.info.session_type = None
+                self.info.activated_at = 0.0
+                self._manager.deactivate_session()
 
     async def _start_tester_present(self) -> None:
         """Start periodic TesterPresent task."""
@@ -213,12 +233,16 @@ class SessionManager:
                     request = bytes([0x3E, 0x80])
                     response = await asyncio.wait_for(
                         self.send_request(request),
-                        timeout=1.0,
+                        timeout=max(1.0, self.info.p2_star_ms / 1000.0),
                     )
+                    if response not in (b"", b"\x7e\x00"):
+                        raise SessionError(f"Invalid TesterPresent response: {response.hex()}")
 
                     # No response expected with 0x80 sub-function
                     # But reset session timeout
                     self._manager.reset_session_timeout()
+                    self.info.last_tester_present_at = time.time()
+                    self.info.tester_present_error = None
 
                     logger.debug(
                         "TesterPresent sent",
@@ -228,10 +252,14 @@ class SessionManager:
                     )
 
                 except Exception as exc:
+                    self.info.tester_present_error = f"{type(exc).__name__}: {exc}"
                     logger.warning(
                         f"TesterPresent failed: {exc}",
                         extra={"error": str(exc)},
                     )
+                    self.info.is_active = False
+                    self._manager.deactivate_session()
+                    break
 
         except asyncio.CancelledError:
             pass
@@ -261,4 +289,4 @@ class SessionManager:
         if not self.info.is_active:
             return 0.0
 
-        return (time.time() - self.info.activated_at) * 1000
+        return (time.perf_counter() - self._activated_monotonic) * 1000

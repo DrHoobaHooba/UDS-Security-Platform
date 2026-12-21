@@ -66,6 +66,9 @@ class TransportFrame:
     payload: bytes
     is_extended_id: bool = False
     timestamp: float | None = None
+    is_error_frame: bool = False
+    is_remote_frame: bool = False
+    is_fd: bool = False
 
 
 class TransportInterface(ABC):

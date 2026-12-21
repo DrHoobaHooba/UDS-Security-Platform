@@ -2,8 +2,18 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
+import pytest
+
+from uds_security_platform.config.models import AppConfig
+from uds_security_platform.gui import tabs
 from uds_security_platform.gui.controller import AppShellController
-from uds_security_platform.gui.tabs import TabDefinition, TabRegistry, create_default_tab_registry
+from uds_security_platform.gui.tabs import (
+    TabDefinition,
+    TabRegistry,
+    create_default_tab_registry,
+)
 
 
 def test_default_tab_registry_contains_required_sections() -> None:
@@ -18,6 +28,58 @@ def test_default_tab_registry_contains_required_sections() -> None:
     assert "attack_launcher" in tab_ids
     assert "results_viewer" in tab_ids
     assert "reporting_dashboard" in tab_ids
+
+
+def test_results_viewer_factory_uses_configured_view(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = AppConfig()
+    view = Mock()
+    monkeypatch.setattr(tabs, "ResultsTab", view)
+    definition = next(
+        tab for tab in create_default_tab_registry(config).list_ordered()
+        if tab.tab_id == "results_viewer"
+    )
+    parent = Mock()
+    assert definition.factory(parent) is view.return_value
+    view.assert_called_once_with(parent, config)
+
+
+def test_plugin_management_factory_uses_configured_view(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = AppConfig()
+    view = Mock()
+    monkeypatch.setattr(tabs, "PluginManagementTab", view)
+    definition = next(
+        tab for tab in create_default_tab_registry(config).list_ordered()
+        if tab.tab_id == "plugin_management"
+    )
+    parent = Mock()
+    assert definition.factory(parent) is view.return_value
+    view.assert_called_once_with(parent, config)
+
+
+def test_transport_configuration_factory_uses_configured_view(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = AppConfig()
+    view = Mock()
+    monkeypatch.setattr(tabs, "TransportConfigurationTab", view)
+    definition = next(
+        tab for tab in create_default_tab_registry(config).list_ordered()
+        if tab.tab_id == "transport_configuration"
+    )
+    parent = Mock()
+    assert definition.factory(parent) is view.return_value
+    view.assert_called_once_with(parent, config)
+
+
+def test_reporting_dashboard_factory_uses_configured_view(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = AppConfig()
+    view = Mock()
+    monkeypatch.setattr(tabs, "ReportingDashboardTab", view)
+    definition = next(
+        tab for tab in create_default_tab_registry(config).list_ordered()
+        if tab.tab_id == "reporting_dashboard"
+    )
+    parent = Mock()
+    assert definition.factory(parent) is view.return_value
+    view.assert_called_once_with(parent, config)
 
 
 def test_tab_registry_orders_items_by_order_then_title() -> None:

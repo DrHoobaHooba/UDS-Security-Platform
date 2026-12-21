@@ -30,8 +30,9 @@ def _mock_sender(request: bytes) -> bytes:
     return bytes([0x7F, service_id, 0x11])  # Service not supported
 
 
-def test_service_discovery_plugin_generates_json_and_html_reports(tmp_path) -> None:
-    """Service scan should produce JSON/HTML artifacts and compatibility summary."""
+@pytest.mark.asyncio
+async def test_service_discovery_uses_canonical_async_campaign(tmp_path) -> None:
+    """Service plan should persist bounded canonical campaign evidence."""
     config = ServiceDiscoveryConfig(
         service_ids=[0x10, 0x22, 0x31],
         subfunction_scan_services=[0x10],
@@ -40,18 +41,24 @@ def test_service_discovery_plugin_generates_json_and_html_reports(tmp_path) -> N
         report_basename="compatibility",
     )
     plugin = ServiceDiscoveryAttackPlugin(config=config)
+    assert not hasattr(plugin, "execute")
 
-    context = PluginContext(
-        values={
-            "request_sender": _mock_sender,
-            "output_dir": str(tmp_path),
-        }
-    )
+    requests = []
 
-    plugin.validate(context)
-    plugin.setup(context)
-    result = plugin.execute(context)
-    plugin.teardown(context)
+    async def sender(request: bytes) -> bytes:
+        requests.append(request)
+        return _mock_sender(request)
+
+    context = PluginContext(values={
+        "request_sender": sender,
+        "output_dir": str(tmp_path),
+        "execution_limits": {
+            "max_cases": 16,
+            "timeout_per_case_ms": 1000,
+            "max_duration_s": 5,
+        },
+    })
+    result = await plugin.execute_async(context)
 
     assert result.success
     assert result.plugin_id == "service_discovery.attack"
@@ -66,19 +73,18 @@ def test_service_discovery_plugin_generates_json_and_html_reports(tmp_path) -> N
     assert html_path.exists()
 
     report = json.loads(json_path.read_text(encoding="utf-8"))
-    assert report["compatibility"]["supported_services"] == 2
-    assert report["compatibility"]["total_services_scanned"] == 3
-    assert report["compatibility"]["core_services_missing"] == ["0x3E"]
-    assert report["scan"]["timing"]["samples"] == 3
-
-    service_10 = next(item for item in report["scan"]["services"] if item["service_id"] == 0x10)
-    assert service_10["supported"] is True
-    assert len(service_10["subfunctions"]) == 4
-
-    sf_03 = next(item for item in service_10["subfunctions"] if item["subfunction"] == 0x03)
-    sf_01 = next(item for item in service_10["subfunctions"] if item["subfunction"] == 0x01)
-    assert sf_03["supported"] is True
-    assert sf_01["supported"] is False
+    assert report["schema_version"] == 2
+    results = report["campaign"]["results"]
+    assert [bytes.fromhex(item["request_hex"]) for item in results] == [
+        b"\x10", b"\x10\x01", b"\x10\x02", b"\x10\x03", b"\x10\x04", b"\x22", b"\x31",
+    ]
+    assert requests == [bytes.fromhex(item["request_hex"]) for item in results]
+    assert [item["status"] for item in results] == [
+        "rejected", "unsupported", "unsupported", "supported", "unsupported",
+        "rejected", "unsupported",
+    ]
+    assert report["campaign"]["status"] == "completed"
+    assert (tmp_path / "campaigns").is_dir()
 
 
 def test_service_discovery_plugin_requires_request_sender() -> None:
@@ -90,8 +96,9 @@ def test_service_discovery_plugin_requires_request_sender() -> None:
         plugin.validate(context)
 
 
-def test_service_discovery_supports_async_request_sender(tmp_path) -> None:
-    """Async sender should be handled in blocking plugin execution."""
+@pytest.mark.asyncio
+async def test_service_discovery_runs_with_async_request_sender(tmp_path) -> None:
+    """Native async execution accepts a loop-owned async sender."""
 
     async def sender(request: bytes) -> bytes:
         return bytes([request[0] + 0x40, 0x00])
@@ -104,9 +111,13 @@ def test_service_discovery_supports_async_request_sender(tmp_path) -> None:
     )
     plugin = ServiceDiscoveryAttackPlugin(config=config)
 
-    result = plugin.execute(PluginContext(values={"request_sender": sender, "output_dir": str(tmp_path)}))
+    result = await plugin.execute_async(PluginContext(values={
+        "request_sender": sender,
+        "output_dir": str(tmp_path),
+        "execution_limits": {"max_cases": 2, "timeout_per_case_ms": 1000, "max_duration_s": 5},
+    }))
 
     assert result.success
-    report = result.data["report"]
-    assert report["compatibility"]["supported_services"] == 1
-    assert report["scan"]["services"][0]["supported"] is True
+    report = result.data["report"]["campaign"]
+    assert len(report["results"]) == 1
+    assert report["results"][0]["status"] == "supported"

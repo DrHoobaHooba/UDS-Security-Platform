@@ -106,6 +106,7 @@ class ProtocolCoverage:
             "service_coverage_ratio": self.service_coverage_ratio(),
             "overall_score": self.overall_score(),
             "interesting_payload_count": len(self.interesting_payloads),
+            "interesting_payloads": [payload.hex().upper() for payload in self.interesting_payloads],
             "positive_response_counts": {
                 f"0x{sid:02X}": count
                 for sid, count in self.positive_responses.items()
@@ -117,3 +118,28 @@ class ProtocolCoverage:
                 for sid, nrc_map in self.negative_responses.items()
             },
         }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> ProtocolCoverage:
+        """Restore every recorded dimension, including legacy snapshots."""
+        return cls(
+            services_tested={
+                int(sid, 16): set(values)
+                for sid, values in data.get("services_tested", {}).items()
+            },
+            sessions_tested=set(data.get("sessions_tested", [])),
+            dids_tested=set(data.get("dids_tested", [])),
+            routines_tested=set(data.get("routines_tested", [])),
+            security_levels_tested=set(data.get("security_levels_tested", [])),
+            positive_responses={
+                int(sid, 16): count
+                for sid, count in data.get("positive_response_counts", {}).items()
+            },
+            negative_responses={
+                int(sid, 16): {int(nrc, 16): count for nrc, count in counts.items()}
+                for sid, counts in data.get("negative_response_counts", {}).items()
+            },
+            interesting_payloads=[
+                bytes.fromhex(value) for value in data.get("interesting_payloads", [])
+            ],
+        )

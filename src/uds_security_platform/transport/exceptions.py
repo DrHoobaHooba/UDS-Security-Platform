@@ -120,7 +120,7 @@ class IsoTpFlowControlError(IsoTpError):
     """Raised when ISO-TP flow control is invalid or rejected.
 
     Common causes:
-        - Receiver sends WAIT (WT) status (not currently supported)
+        - Receiver exceeds the configured WAIT (WT) limit
         - Receiver sends OVERFLOW/ABORT (OVFL) status
         - Malformed flow control frame
     """

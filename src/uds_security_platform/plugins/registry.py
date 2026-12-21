@@ -148,13 +148,28 @@ class PluginRegistry:
                     errors[plugin_id] = plugin_errors
         return errors
 
-    def execute_attack(self, plugin_id: str, context: PluginContext) -> PluginExecutionResult:
-        """Execute attack plugin with failure isolation."""
-        plugin = self.get_typed(plugin_id, AttackPlugin)
+    async def execute_attack_async(
+        self, plugin_id: str, context: PluginContext,
+    ) -> PluginExecutionResult:
+        """Execute a loop-native plugin without moving client objects across loops.
+
+        The plugin's async entrypoint owns lifecycle and cancellation cleanup.
+        Cancellation propagates; ordinary failures retain the normalized envelope.
+        """
+        plugin = self.get(plugin_id)
         if plugin is None:
             return PluginExecutionResult(plugin_id=plugin_id, success=False, error="Plugin not found")
-
-        return self._execute_isolated(plugin_id, plugin, context, lambda p: p.execute(context))
+        if not isinstance(plugin, AttackPlugin):
+            raise PluginError(
+                f"Plugin {plugin_id} is type {type(plugin).__name__}, expected AttackPlugin"
+            )
+        try:
+            output = await plugin.execute_async(context)
+            return PluginExecutionResult(plugin_id=plugin_id, success=output.success, output=output)
+        except Exception as exc:
+            return PluginExecutionResult(
+                plugin_id=plugin_id, success=False, error=f"{type(exc).__name__}: {exc}",
+            )
 
     def execute_discovery(self, plugin_id: str, context: PluginContext) -> PluginExecutionResult:
         """Execute discovery plugin with failure isolation."""

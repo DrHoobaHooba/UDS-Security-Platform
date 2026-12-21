@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install project and test dependencies
+        run: python -m pip install -e ".[dev,descriptions,pdf]"
+      - name: Lint
+        run: >-
+          python -m ruff check
+          src/uds_security_platform/transport/isotp/transport.py
+          src/uds_security_platform/transport/models.py
+          src/uds_security_platform/transport/dispatcher.py
+          src/uds_security_platform/transport/doip.py
+          src/uds_security_platform/config/models.py
+          src/uds_security_platform/config/loader.py
+          src/uds_security_platform/integration/assessment.py
+          src/uds_security_platform/integration/simulation.py
+          src/uds_security_platform/fuzzing/campaign.py
+          src/uds_security_platform/fuzzing/async_runner.py
+          src/uds_security_platform/fuzzing/replay.py
+          src/uds_security_platform/gui/assessment_tab.py
+          src/uds_security_platform/gui/can_monitor.py
+          src/uds_security_platform/gui/can_monitor_tab.py
+          src/uds_security_platform/gui/tabs.py
+          src/uds_security_platform/gui/shell.py
+          src/uds_security_platform/gui/app.py
+          src/uds_security_platform/gui/plugin_runner.py
+          src/uds_security_platform/gui/plugin_launcher_tab.py
+          src/uds_security_platform/gui/plugin_management_tab.py
+          src/uds_security_platform/gui/transport_configuration_tab.py
+          src/uds_security_platform/gui/reporting_dashboard_tab.py
+          src/uds_security_platform/reporting/dashboard.py
+          src/uds_security_platform/gui/simulation_runtime.py
+          src/uds_security_platform/gui/request_console_tab.py
+          src/uds_security_platform/gui/results_tab.py
+          src/uds_security_platform/reporting/result_reader.py
+          src/uds_security_platform/cli/main.py
+          src/uds_security_platform/plugins/uds_fuzzing.py
+          src/uds_security_platform/plugins/service_discovery.py
+          src/uds_security_platform/plugins/async_execution.py
+          src/uds_security_platform/plugins/ecu_fingerprinting.py
+          src/uds_security_platform/plugins/security_access.py
+          src/uds_security_platform/plugins/did_enumeration.py
+          src/uds_security_platform/plugins/routine_control.py
+          tests/unit/test_assessment_foundations.py
+          tests/unit/test_gui_plugin_runner.py
+          tests/unit/test_gui_transport_configuration.py
+          tests/unit/test_reporting_dashboard.py
+          tests/unit/test_gui_can_monitor.py
+          tests/unit/test_gui_simulation_console.py
+          tests/unit/test_result_reader.py
+          tests/unit/test_transport_edge_cases.py
+          tests/unit/test_doip_framing.py
+          tests/unit/test_next_milestones.py
+          tests/unit/test_plugin_async_fuzzing.py
+          tests/unit/test_uds_fuzzing_framework.py
+          tests/unit/test_plugin_framework.py
+          tests/unit/test_plugin_service_discovery.py
+          tests/unit/test_ecu_fingerprinting.py
+          tests/unit/test_security_access_framework.py
+          tests/unit/test_plugin_did_enumeration.py
+          tests/unit/test_routine_control_framework.py
+      - name: Test
+        run: python -m pytest -ra --tb=short

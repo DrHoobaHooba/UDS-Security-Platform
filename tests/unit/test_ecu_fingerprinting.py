@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from uds_security_platform.attacks.ecu_fingerprinting import ECUFingerprintEngine
 from uds_security_platform.plugins.base import PluginContext
 from uds_security_platform.plugins.ecu_fingerprinting import (
@@ -17,6 +19,8 @@ def _fingerprint_sender(request: bytes) -> bytes:
     sid = request[0]
 
     if sid == 0x10:
+        if len(request) == 1:
+            return b"\x7F\x10\x13"
         session = request[1]
         if session in (0x03, 0x10):
             return b"\x50" + bytes([session]) + b"\x03\xE8\x27\x10"
@@ -65,44 +69,57 @@ def test_ecu_fingerprint_engine_collects_profile_fields() -> None:
     assert profile.timing["samples"] == len(profile.probes)
 
 
-def test_ecu_fingerprinting_plugin_generates_json_html_markdown(tmp_path) -> None:
-    """Plugin should generate fingerprint profile and reporting artifacts."""
+@pytest.mark.asyncio
+async def test_ecu_fingerprinting_plugin_uses_canonical_campaign(tmp_path) -> None:
+    """Plugin persists configured probes through the async campaign runtime."""
     config = ECUFingerprintingConfig(
         output_dir=str(tmp_path),
         report_basename="fingerprint",
     )
     plugin = ECUFingerprintingAttackPlugin(config=config)
 
-    result = plugin.execute(
-        PluginContext(values={"request_sender": _fingerprint_sender, "output_dir": str(tmp_path)})
-    )
+    assert not hasattr(plugin, "execute")
+    requests = []
+
+    async def sender(request: bytes) -> bytes:
+        requests.append(request)
+        return _fingerprint_sender(request)
+
+    result = await plugin.execute_async(PluginContext(values={
+        "request_sender": sender,
+        "output_dir": str(tmp_path),
+        "execution_limits": {
+            "max_cases": 64,
+            "timeout_per_case_ms": 1000,
+            "max_duration_s": 10,
+        },
+    }))
 
     assert result.success
     artifacts = result.data["artifacts"]
 
     json_path = tmp_path / "fingerprint.json"
     html_path = tmp_path / "fingerprint.html"
-    md_path = tmp_path / "fingerprint.md"
 
     assert artifacts["json"] == str(json_path)
     assert artifacts["html"] == str(html_path)
-    assert artifacts["markdown"] == str(md_path)
 
     assert json_path.exists()
     assert html_path.exists()
-    assert md_path.exists()
-
-    report_document = result.data["report_document"]
-    assert "summary" in report_document
-    assert "fingerprint" in report_document
-    assert report_document["summary"]["completed_stages"] > 0
 
     loaded = json.loads(json_path.read_text(encoding="utf-8"))
-    assert loaded["fingerprint"]["fingerprint_id"] == result.data["fingerprint"]["fingerprint_id"]
+    campaign_results = loaded["campaign"]["results"]
+    planned_requests = [bytes.fromhex(item["request_hex"]) for item in campaign_results]
+    assert requests == planned_requests
+    assert len(planned_requests) == 20
+    assert b"\x10\x03" in planned_requests
+    assert b"\x22\xF1\x89" in planned_requests
+    assert "fingerprint" not in loaded
 
 
-def test_ecu_fingerprinting_custom_service_and_session_scope(tmp_path) -> None:
-    """Custom service/session lists should be applied during fingerprinting."""
+@pytest.mark.asyncio
+async def test_ecu_fingerprinting_custom_service_and_session_scope(tmp_path) -> None:
+    """Custom service/session lists are reflected in the async request plan."""
     config = ECUFingerprintingConfig(
         session_types=[0x03],
         service_ids=[0x22, 0x34],
@@ -110,12 +127,25 @@ def test_ecu_fingerprinting_custom_service_and_session_scope(tmp_path) -> None:
         report_basename="custom_scope",
     )
     plugin = ECUFingerprintingAttackPlugin(config=config)
+    requests = []
 
-    result = plugin.execute(
-        PluginContext(values={"request_sender": _fingerprint_sender, "output_dir": str(tmp_path)})
-    )
+    async def sender(request: bytes) -> bytes:
+        requests.append(request)
+        return _fingerprint_sender(request)
 
-    fp = result.data["fingerprint"]
-    assert fp["supported_sessions"] == ["0x03"]
-    assert "0x22" in fp["supported_services"]
-    assert "0x34" in fp["supported_services"]
+    result = await plugin.execute_async(PluginContext(values={
+        "request_sender": sender,
+        "output_dir": str(tmp_path),
+        "execution_limits": {
+            "max_cases": 32,
+            "timeout_per_case_ms": 1000,
+            "max_duration_s": 10,
+        },
+    }))
+
+    assert result.success
+    assert requests == [
+        b"\x10\x03", b"\x22", b"\x34",
+        b"\x22\xF1\x89", b"\x22\xF1\x95", b"\x22\xF1\xA0",
+        b"\x22\xF1\x8A", b"\x22\xF1\x91", b"\x22\xF1\x87",
+    ]

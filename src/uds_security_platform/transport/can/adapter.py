@@ -74,6 +74,7 @@ class PythonCanTransport(TransportInterface):
         self._bus_factory = bus_factory or self._default_bus_factory
         self._frame_logger = frame_logger
         self._lock = RLock()
+        self._receive_lock = RLock()
         self._bus: _BusLike | None = None
         self._validate_config(config)
 
@@ -93,6 +94,10 @@ class PythonCanTransport(TransportInterface):
                     kwargs["fd"] = True
                     if self._config.data_bitrate is not None:
                         kwargs["data_bitrate"] = self._config.data_bitrate
+                if self._config.passive:
+                    if can is None:
+                        raise TransportConfigurationError("python-can is required for passive mode")
+                    kwargs["state"] = can.BusState.PASSIVE
                 self._bus = self._bus_factory(**kwargs)
                 self._logger.info(
                     "can_connected",
@@ -110,7 +115,7 @@ class PythonCanTransport(TransportInterface):
 
     def disconnect(self) -> None:
         """Close connectivity to the CAN interface."""
-        with self._lock:
+        with self._receive_lock, self._lock:
             if self._bus is None:
                 return
             try:
@@ -121,6 +126,8 @@ class PythonCanTransport(TransportInterface):
 
     def send(self, frame: TransportFrame) -> None:
         """Send one CAN frame through python-can."""
+        if self._config.passive:
+            raise TransmitError("transmission is disabled in passive mode")
         validate_payload(frame.payload, max_size=64)
         with self._lock:
             bus = self._require_bus()
@@ -136,8 +143,9 @@ class PythonCanTransport(TransportInterface):
         """Receive one CAN frame with timeout."""
         if timeout_s < 0:
             raise ValueError("timeout_s must be non-negative")
-        with self._lock:
-            bus = self._require_bus()
+        with self._receive_lock:
+            with self._lock:
+                bus = self._require_bus()
             try:
                 message = bus.recv(timeout=timeout_s)
             except Exception as exc:  # pragma: no cover - backend dependent
@@ -193,4 +201,7 @@ class PythonCanTransport(TransportInterface):
             payload=bytes(message.data),
             is_extended_id=bool(getattr(message, "is_extended_id", False)),
             timestamp=getattr(message, "timestamp", None),
+            is_error_frame=bool(getattr(message, "is_error_frame", False)),
+            is_remote_frame=bool(getattr(message, "is_remote_frame", False)),
+            is_fd=bool(getattr(message, "is_fd", False)),
         )

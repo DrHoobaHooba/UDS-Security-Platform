@@ -18,11 +18,11 @@ class DiscoveryPlugin(BasePlugin):
 
 
 class AttackPlugin(BasePlugin):
-    """Plugin contract for security test strategy execution."""
+    """Plugin contract for loop-native security test strategy execution."""
 
     @abstractmethod
-    def execute(self, context: PluginContext) -> PluginResult:
-        """Execute attack routines and return normalized result payload."""
+    async def execute_async(self, context: PluginContext) -> PluginResult:
+        """Execute on the caller's event loop; implementations own lifecycle/cleanup."""
 
 
 class ReporterPlugin(BasePlugin):

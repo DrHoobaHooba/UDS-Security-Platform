@@ -16,6 +16,9 @@ protocol:
   request_timeout_ms: 1500
   p2_timeout_ms: 50
   p2_star_timeout_ms: 5000
+  # Optional ISO-TP per-frame timers; null uses existing transport deadlines.
+  n_bs_timeout_ms: null
+  n_cr_timeout_ms: null
 
 plugins:
   enabled: []
@@ -26,3 +29,19 @@ reporting:
 
 gui:
   enabled: false
+
+assessment:
+  # Confirm actual ECU CAN IDs before using active hardware mode.
+  tx_id: 0x7E0
+  rx_id: 0x7E8
+  is_extended_id: false
+  dids: [0xF190]
+  max_cases: 16
+  max_duration_s: 30
+  valid_only: false
+
+description:
+  # Relative paths are resolved from this YAML file's directory.
+  file: null
+  variant: null
+  services: []

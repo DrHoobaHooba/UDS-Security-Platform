@@ -7,12 +7,11 @@ import logging
 import time
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Optional, Callable, Any
+from typing import Any, Callable, Optional
 from uuid import uuid4
 
 from uds_security_platform.core import ProtocolError
 from uds_security_platform.utils.logging import get_logger
-
 
 logger = get_logger(__name__)
 
@@ -111,7 +110,7 @@ class RequestScheduler:
                 self._workers.append(task)
 
     async def stop(self) -> None:
-        """Stop scheduler and wait for pending requests."""
+        """Cancel pending work and drain in-flight transport cancellation."""
         async with self._lock:
             if not self._running:
                 return
@@ -119,17 +118,25 @@ class RequestScheduler:
             self._running = False
             logger.info("Request scheduler stopping")
 
-            # Send stop signal
-            for _ in range(self.worker_count):
-                try:
-                    self.queue.put_nowait((RequestPriority.CRITICAL, None))  # type: ignore
-                except asyncio.QueueFull:
-                    pass
+            for worker in self._workers:
+                worker.cancel()
 
         # Wait for workers to complete
         await asyncio.gather(*self._workers, return_exceptions=True)
         self._workers.clear()
+        while not self.queue.empty():
+            _, request = self.queue.get_nowait()
+            self._report_cancelled(request)
+            self.queue.task_done()
         logger.info("Request scheduler stopped")
+
+    def _report_cancelled(self, request: ScheduledRequest) -> None:
+        self.stats.failed_requests += 1
+        if request.error_callback:
+            try:
+                request.error_callback(SchedulerError("Scheduler stopped; request cancelled"))
+            except Exception:
+                logger.exception("Request cancellation callback failed")
 
     async def queue_request(
         self,
@@ -195,11 +202,13 @@ class RequestScheduler:
                     timeout=1.0,
                 )
 
-                # Check for stop signal
-                if request is None:
-                    break
-
-                await self._execute_request(request, worker_id)
+                try:
+                    await self._execute_request(request, worker_id)
+                except asyncio.CancelledError:
+                    self._report_cancelled(request)
+                    raise
+                finally:
+                    self.queue.task_done()
 
             except asyncio.TimeoutError:
                 # Queue timeout is normal when idle

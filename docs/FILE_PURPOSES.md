@@ -49,7 +49,9 @@ This document summarizes the most important files for development and operations
 ## Reporting
 
 - src/uds_security_platform/reporting/engine.py
-  - Multi-format reporting engine (json/html/markdown/csv + PDF extension hook).
+  - Multi-format reporting engine (JSON/HTML/Markdown/CSV with optional PDF).
+- src/uds_security_platform/reporting/pdf.py
+  - Optional ReportLab PDF renderer for normalized reports.
 - src/uds_security_platform/reporting/schema.py
   - Report document schema sections and typed records.
 - src/uds_security_platform/reporting/ecu_fingerprint_reporter.py

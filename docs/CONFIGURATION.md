@@ -25,6 +25,7 @@ This document describes the current configuration model, loader behavior, and st
 	- request_timeout_ms
 	- p2_timeout_ms
 	- p2_star_timeout_ms
+	- n_bs_timeout_ms / n_cr_timeout_ms: optional positive integer ISO-TP timers; null uses existing transport deadlines
 - plugins
 	- enabled
 - reporting
@@ -32,6 +33,224 @@ This document describes the current configuration model, loader behavior, and st
 	- formats
 - gui
 	- enabled
+- assessment
+	- tx_id / rx_id: explicit hardware target identifiers; null by default
+	- is_extended_id: CAN identifier format (11-bit or 29-bit)
+	- addressing_mode: normal (default), extended, or mixed
+	- tx_address / rx_address: paired ISO-TP address bytes for extended/mixed modes
+	- dids: approved 16-bit identifiers (1..256 entries)
+	- max_cases: bounded read-only test cases (1..256)
+	- max_duration_s: assessment budget (1..300 seconds)
+	- valid_only: valid requests only; false retains length mutations
+	- read_dtc_information: optionally include bounded ReadDTCInformation subfunctions 0x01, 0x02, 0x07 and 0x0A
+- description
+	- file: optional `.odx`, `.odx-d` or `.pdx` path
+	- variant: exact diagnostic layer name; required for ambiguous inputs
+	- services: optional exact read-service names; empty selects all supported reads
+- access_profile
+	- name: operator label for the local policy
+	- allowed_service_ids: UDS service allowlist (assessment uses 0x22 and optional 0x19)
+	- allowed_dids: optional stricter DID allowlist; null inherits assessment.dids
+	- allow_malformed_reads: whether the bounded assessment may include invalid-length 0x22 cases
+	- max_cases / max_duration_s: profile upper bounds for assessment scope
+
+## GUI transport profile editor
+
+The Transport Configuration tab edits the CAN interface, channel, bitrate,
+request/P2/P2*/N_Bs/N_Cr timers, target TX/RX CAN IDs, identifier format and
+ISO-TP addressing mode/address bytes. CAN IDs and address bytes accept decimal
+or `0x`-prefixed values. Blank N_Bs/N_Cr fields retain the default timeout
+behavior. The editor validates input without opening a CAN connection, then
+saves a **new** YAML file; it refuses to overwrite an existing file. Saving
+does not change this GUI session or an active run.
+Review the whole generated profile, then restart explicitly with it:
+
+```powershell
+uds-sec gui --config .\config\new-transport-profile.yaml
+```
+
+The saved settings are not evidence that the hardware supports them or that
+the target is correct. Hardware use still requires independent confirmation and
+the existing explicit authorization.
+
+## Description import and parameter precedence
+
+Optional dependency: `pip install -e ".[descriptions]"`.
+ODX references and inherited service definitions are resolved with `odxtools` in
+strict mode. PDX contents are read without disk extraction, with input,
+member-count and expanded-size limits.
+
+```yaml
+description:
+  file: ..\reports\uds\scis_revg_read_subset.pdx
+  variant: SCIS_RevG_ReadSubset
+  services: [Read_PACK_SOH_Q, Read_PACK_SOE]
+
+assessment:
+  # Omit dids to import them from the selected services.
+  tx_id: null
+  rx_id: null
+  is_extended_id: false
+  addressing_mode: normal
+  # For mixed mode, use is_extended_id: true and paired address bytes.
+  tx_address: null
+  rx_address: null
+  valid_only: true
+  read_dtc_information: false
+  max_cases: 2
+  max_duration_s: 30
+
+access_profile:
+  name: "scis-read-only"
+  allowed_service_ids: [34, 25]
+  allowed_dids: [8193, 8195]
+  allow_malformed_reads: false
+  max_cases: 2
+  max_duration_s: 30
+```
+
+YAML description paths resolve relative to the YAML file, not the current
+directory. CLI `--odx`/`--pdx` paths resolve relative to the current directory and
+override the YAML source. A CLI source starts a fresh variant/service selection;
+otherwise `--odx-variant` and repeatable `--service` override the YAML selectors.
+ODX and PDX flags are mutually exclusive.
+
+If `assessment.dids` is explicitly present, it remains the allowlist and every
+entry must exist in the selected ODX services. If absent, the selected file DIDs
+replace the default DID. For example, remove the default `[0xF190]` when using a
+file that does not define that DID, or use a generated profile.
+Duplicate DID definitions require explicit service selection to remove ambiguity.
+Unsupported selected services fail; non-selected/non-read services are never sent.
+
+Only fully coded-constant three-byte `0x22` requests are assessment inputs.
+Dynamic request parameters, writes, routines and security services are not
+generated. Supported positive responses are decoded using their ODX conversion
+models, with fixed-length validation where available. NRCs remain distinct from
+decode errors; a decode error does not establish an ECU crash.
+
+Communication parameters, when present, are **preview metadata only**. They never
+override CAN IDs, identifier format, bitrate, addressing mode or timing. These
+require explicit, independently confirmed configuration. The supplied SCIS files
+have no communication parameters and cannot fix an unknown-target timeout.
+
+```powershell
+uds-sec inspect-description --odx .\reports\uds\scis_revg_read_subset.odx-d `
+  --service Read_PACK_SOH_Q --generate-config .\config\single-read.yaml
+uds-sec assess --mode simulation --config .\config\single-read.yaml
+```
+
+`inspect-description` never opens an interface. `--output` writes a JSON preview;
+`--generate-config` writes a new YAML with all selected read DIDs, null hardware
+IDs, platform-default communication settings, `valid_only: true`, and one case
+per selected DID. Existing files are never overwritten. Generated description
+paths are relative to the new YAML when on the same filesystem drive.
+
+## Bounded read-only assessments
+
+Select `--mode simulation` or `--mode hardware` explicitly. Active hardware
+assessments additionally require `--authorize-active` and configured identifiers.
+Classic CAN addressing supports `normal`, `extended`, and `mixed` modes.
+`normal` is the default and uses no address bytes. `extended` requires paired
+`assessment.tx_address` and `assessment.rx_address` bytes in `0..255`.
+`mixed` also requires the paired bytes and `is_extended_id: true` (29-bit CAN
+identifiers). Address bytes precede the ISO-TP PCI and are separate from CAN
+identifiers. The selected mode is validated before connecting. CAN FD is not
+enabled by these settings.
+
+`protocol.n_bs_timeout_ms` and `protocol.n_cr_timeout_ms` optionally set
+positive integer timeouts for flow-control and consecutive-frame waits. Set
+them to `null` or omit them to retain the previous defaults. A WAIT frame
+starts a new N_Bs interval; the overall send deadline still applies. N_Cr is
+limited by the overall receive budget. These options apply to assessments and
+the GUI's simulated client; driver calls can still exceed host-side deadlines.
+
+```yaml
+protocol:
+  n_bs_timeout_ms: 500
+  n_cr_timeout_ms: 500
+```
+
+The optional `access_profile` narrows the read-only assessment plan before
+connection: service 0x22 must be allowed, and configured assessment DIDs must be
+within `allowed_dids` when that list is set. `read_dtc_information: true`
+additionally requires profile permission for service 0x19 and adds only bounded
+read subfunctions 0x01, 0x02, 0x07 and 0x0A. Profile-level `max_cases` and
+`max_duration_s` are ceilings on the broader assessment limits.
+`allow_malformed_reads: false` forces valid 0x22 reads even if assessment
+`valid_only` is false. No state-changing service is enabled, and this policy does
+not replace the explicit active-hardware authorization/target checks. It is not
+automatically applied to separate attack plugins, which retain their own
+service/payload authorization.
+
+`protocol.request_timeout_ms` caps each complete transaction, including send,
+pending responses and reassembly. P2/P2* limit the first-frame wait for the initial
+and pending-completion responses; they do not limit the entire reassembly.
+The overall transaction and assessment budgets still apply. Blocking adapter
+operations and scheduling may exceed a budget; these are not hard-real-time limits.
+Successful DiagnosticSessionControl transactions validate the requested session
+echo and adopt the response's P2 (milliseconds) and P2* (10-millisecond units).
+Invalid/zero timing values or P2* below P2 are rejected. The complete-transaction
+budget still caps those negotiated timers. Session inactivity uses the configured
+client timeout; failed session close/TesterPresent is explicit, and no
+TesterPresent task is started for a default session.
+Case counts exclude baseline/post-health probes and ISO-TP flow-control frames.
+
+The generator deterministically cycles valid DID requests, missing-DID requests,
+and odd-length DID requests. Each DID receives a three-case group before moving
+to the next. Set `max_cases >= 3 * len(dids)` to exercise all groups.
+With `valid_only: true` (or `--valid-only`), it cycles one valid request per DID
+instead; set `max_cases >= len(dids)` to exercise each once.
+The first DID must support an approved positive baseline response.
+
+`observe` performs a bounded passive receive-only check. Hardware observation
+currently accepts PCAN only and requests `BusState.PASSIVE`; verify actual
+listen-only behavior for the installed driver and adapter.
+
+Reports are written to a unique run directory under `reporting.output_dir`.
+Assessment output currently always includes JSON, HTML and streamed JSONL,
+independently of the legacy plugin `reporting.formats` selection.
+Active assessments also save canonical campaign JSON under the run's `campaigns`
+subdirectory after every case, with final lifecycle status and complete recorded
+coverage. The summary references and hashes that file; `validate-artifacts` checks
+its results, status, provenance and coverage against the assessment evidence.
+Passive observation does not create an active campaign.
+`assess --receive-dispatch` opts in to a sole-reader background CAN dispatcher
+without changing YAML or adding test requests. It observes traffic even between
+transactions, delivers only the configured diagnostic response ID/format to
+ISO-TP, counts other/error traffic and persists `receive_telemetry`.
+The diagnostic queue is bounded; overflow/receive failure fails explicitly rather
+than silently dropping a response. The receive worker is drained before bus close.
+The default assessment receive path remains unchanged without this flag.
+Trace writes are serialized so TX/RX evidence remains valid across worker threads.
+Neither dispatcher counts nor unrelated bus traffic establishes target health.
+
+Periodic active health monitoring is a separate explicit API (`HealthMonitor`).
+It requires a transaction-backed client constructed with
+`receive_dispatch=True`, an approved single DID, explicit mode and hardware
+authorization when applicable. It sends at most `max_checks` serialized read
+transactions. NRC rejection (`probe_rejected`) is distinct from failed
+communication; timeout/transport failures become `suspect`, then
+`communication_failure` at the configured threshold. No state is called an ECU
+crash. History is bounded and snapshots can be explicitly saved.
+Stop the monitor before disconnecting the caller-owned client.
+These records support inspection, not exact restart/resume of a stateful ECU run.
+No new profile fields are required for async execution; existing assessment
+authorization, DID allowlists, deadlines and case limits are unchanged.
+File-driven reports also contain the description source SHA-256, selected variant,
+service/parameter metadata and decoded values. The hash identifies the input file;
+it does not certify the description's authority or correctness.
+The trace preserves adapter timestamps separately from host monotonic/wall time.
+Hash checks detect accidental modification, not a malicious rewrite of all artifacts.
+
+```powershell
+uds-sec assess --mode simulation --config .\config\defaults.yaml
+uds-sec observe --mode hardware --observe-seconds 5 --config .\config\defaults.yaml
+uds-sec validate-artifacts --artifact-dir ".\reports\<run-id>"
+```
+
+Neither assessment command silently creates configuration or substitutes a mock
+for an unavailable hardware backend. The legacy `startup-check` command remains a
+configuration/plugin check and does not prove hardware readiness.
 
 ## Loader behavior
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from uds_security_platform.attacks.fuzzing import (
     CorpusStorage,
     CrashDetectionHook,
@@ -15,7 +17,10 @@ from uds_security_platform.attacks.fuzzing import (
     SubfunctionFuzzer,
 )
 from uds_security_platform.plugins.base import PluginContext
-from uds_security_platform.plugins.uds_fuzzing import UDSFuzzingAttackPlugin, UDSFuzzingConfig
+from uds_security_platform.plugins.uds_fuzzing import (
+    UDSFuzzingAttackPlugin,
+    UDSFuzzingConfig,
+)
 
 
 def _sender(payload: bytes) -> bytes:
@@ -105,8 +110,9 @@ def test_sequence_fuzzer_and_crash_hook() -> None:
     assert any(item.error == "RuntimeError" for item in result.results)
 
 
-def test_fuzzing_plugin_persists_report_and_results(tmp_path) -> None:
-    """Fuzzing attack plugin should integrate persistence and artifact output."""
+@pytest.mark.asyncio
+async def test_fuzzing_plugin_persists_report_and_results(tmp_path) -> None:
+    """Fuzzing plugin should persist its bounded async campaign and artifacts."""
     config = UDSFuzzingConfig(
         fuzzer_type="service",
         service_ids=[0x10, 0x22, 0x31],
@@ -118,9 +124,14 @@ def test_fuzzing_plugin_persists_report_and_results(tmp_path) -> None:
     )
 
     plugin = UDSFuzzingAttackPlugin(config=config)
-    result = plugin.execute(PluginContext(values={"request_sender": _sender, "output_dir": str(tmp_path)}))
+    result = await plugin.execute_async(PluginContext(values={
+        "request_sender": _sender,
+        "mode": "simulation",
+        "output_dir": str(tmp_path),
+    }))
 
     assert result.success
+    assert not hasattr(plugin, "execute")
     artifacts = result.data["artifacts"]
     assert artifacts["json"] == str(tmp_path / "fuzz_report.json")
     assert artifacts["html"] == str(tmp_path / "fuzz_report.html")
@@ -133,7 +144,8 @@ def test_fuzzing_plugin_persists_report_and_results(tmp_path) -> None:
     assert (tmp_path / "fuzz_results.json").exists()
 
 
-def test_payload_plugin_mode_with_sequence_and_subfunction_configs(tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_payload_plugin_mode_with_sequence_and_subfunction_configs(tmp_path) -> None:
     """Plugin should support other fuzzer modes through modular configuration."""
     payload_plugin = UDSFuzzingAttackPlugin(
         config=UDSFuzzingConfig(
@@ -146,9 +158,11 @@ def test_payload_plugin_mode_with_sequence_and_subfunction_configs(tmp_path) -> 
             mutation_seed=7,
         )
     )
-    payload_result = payload_plugin.execute(
-        PluginContext(values={"request_sender": _sender, "output_dir": str(tmp_path)})
-    )
+    payload_result = await payload_plugin.execute_async(PluginContext(values={
+        "request_sender": _sender,
+        "mode": "simulation",
+        "output_dir": str(tmp_path),
+    }))
     assert payload_result.success
     assert payload_result.data["report"]["campaign"]["fuzzer_name"] == "payload-fuzzer"
 
@@ -161,6 +175,10 @@ def test_payload_plugin_mode_with_sequence_and_subfunction_configs(tmp_path) -> 
             report_basename="seq_mode",
         )
     )
-    seq_result = seq_plugin.execute(PluginContext(values={"request_sender": _sender, "output_dir": str(tmp_path)}))
+    seq_result = await seq_plugin.execute_async(PluginContext(values={
+        "request_sender": _sender,
+        "mode": "simulation",
+        "output_dir": str(tmp_path),
+    }))
     assert seq_result.success
     assert seq_result.data["report"]["campaign"]["fuzzer_name"] == "sequence-fuzzer"

@@ -4,35 +4,37 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import time
 from dataclasses import dataclass, field
-from typing import Optional, Callable, Any
+from typing import Any, Callable, Optional
 
+from uds_security_platform.client.isotp_adapter import IsoTpTransportAdapter
+from uds_security_platform.client.request_scheduler import (
+    RequestPriority,
+    RequestScheduler,
+    RequestStats,
+)
+from uds_security_platform.client.security_manager import (
+    SecurityAlgorithm,
+    SecurityError,
+    SecurityManager,
+)
+from uds_security_platform.client.session_manager import (
+    SessionError,
+    SessionInfo,
+    SessionManager,
+)
 from uds_security_platform.client.transport_adapter import (
     TransportAdapter,
     TransportConfig,
-    MockTransportAdapter,
-)
-from uds_security_platform.client.request_scheduler import (
-    RequestScheduler,
-    RequestPriority,
-    RequestStats,
-)
-from uds_security_platform.client.session_manager import (
-    SessionManager,
-    SessionInfo,
-    SessionError,
-)
-from uds_security_platform.client.security_manager import (
-    SecurityManager,
-    SecurityAlgorithm,
-    SecurityError,
 )
 from uds_security_platform.core import ProtocolError
-from uds_security_platform.protocol.uds.constants import DiagnosticSessionType
 from uds_security_platform.protocol.uds.base import UDSResponse
+from uds_security_platform.protocol.uds.constants import DiagnosticSessionType
 from uds_security_platform.protocol.uds.exceptions import UDSNegativeResponseError
+from uds_security_platform.transport.exceptions import IsoTpTimeoutError
 from uds_security_platform.utils.logging import get_logger
-
 
 logger = get_logger(__name__)
 
@@ -66,14 +68,14 @@ class ECUClient:
         """Initialize ECU client.
 
         Args:
-            transport: Transport adapter (creates mock if not provided).
+            transport: Explicit transport adapter; inject MockTransportAdapter for simulation.
             config: Client configuration.
             security_algorithm: Security algorithm for unlock.
         """
         self.config = config or ECUClientConfig()
-        self.transport = transport or MockTransportAdapter(
-            self.config.transport_config
-        )
+        if transport is None:
+            raise ECUClientError("Explicit transport required; inject MockTransportAdapter for simulation")
+        self.transport = transport
         self.scheduler = RequestScheduler(
             max_queue_size=self.config.scheduler_max_queue_size,
             worker_count=self.config.scheduler_worker_count,
@@ -96,6 +98,8 @@ class ECUClient:
         Raises:
             ECUClientError: If connection fails.
         """
+        if self._is_connected:
+            return
         try:
             logger.info("Connecting ECU client")
 
@@ -110,6 +114,12 @@ class ECUClient:
 
         except Exception as exc:
             raise ECUClientError(f"Connection failed: {exc}") from exc
+        finally:
+            if not self._is_connected:
+                try:
+                    await self.scheduler.stop()
+                finally:
+                    await self.transport.disconnect()
 
     async def disconnect(self) -> None:
         """Disconnect from transport and stop scheduler.
@@ -120,17 +130,16 @@ class ECUClient:
         try:
             logger.info("Disconnecting ECU client")
 
-            # Close session if active
-            if self.session_manager.is_session_active():
+            try:
                 await self.session_manager.close_session()
-
-            # Stop scheduler
-            await self.scheduler.stop()
-
-            # Disconnect transport
-            await self.transport.disconnect()
-
-            self._is_connected = False
+            finally:
+                try:
+                    await self.scheduler.stop()
+                finally:
+                    try:
+                        await self.transport.disconnect()
+                    finally:
+                        self._is_connected = False
             logger.info("ECU client disconnected")
 
         except Exception as exc:
@@ -217,6 +226,8 @@ class ECUClient:
         """
         if not self._is_connected:
             raise ECUClientError("Client not connected")
+        if isinstance(self.transport, IsoTpTransportAdapter):
+            max_retries = 1
 
         try:
             request_id = await self.scheduler.queue_request(
@@ -252,6 +263,12 @@ class ECUClient:
         """
         if not self._is_connected:
             raise ECUClientError("Client not connected")
+        if isinstance(self.transport, IsoTpTransportAdapter):
+            response = await self.exchange(request, timeout_s)
+            if response is None:
+                return b""
+            UDSResponse.from_bytes(response)
+            return response
 
         response_future: asyncio.Future[bytes] = asyncio.Future()
 
@@ -281,6 +298,25 @@ class ECUClient:
         except Exception as exc:
             raise ECUClientError(f"Request failed: {exc}") from exc
 
+    async def exchange(self, request: bytes, timeout_s: float = 5.0) -> bytes | None:
+        """Send once and return raw responses for campaign classification.
+
+        NRCs are observations, not exceptions, on this API. This method requires
+        the transaction-backed adapter; the legacy scheduler API is preserved.
+        """
+        if not self._is_connected:
+            raise ECUClientError("Client not connected")
+        if not isinstance(self.transport, IsoTpTransportAdapter):
+            raise ECUClientError("Raw exchange requires IsoTpTransportAdapter")
+        if not math.isfinite(timeout_s) or timeout_s <= 0:
+            raise ValueError("request timeout must be finite and positive")
+        deadline = time.monotonic() + timeout_s
+        async with self._send_lock:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise IsoTpTimeoutError("request deadline exceeded while queued")
+            return await self.transport.exchange(request, remaining)
+
     async def _send_request_impl(self, request: bytes) -> bytes:
         """Internal request sending implementation.
 
@@ -295,7 +331,9 @@ class ECUClient:
         """
         async with self._send_lock:
             # Send via transport
-            response = await self.transport.send_receive_with_retry(request)
+            response = await self.transport.send_receive(request)
+            if response == b"" and isinstance(self.transport, IsoTpTransportAdapter):
+                return response
 
             # Parse response
             try:
