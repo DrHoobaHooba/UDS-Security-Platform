@@ -12,16 +12,20 @@
   simulation runtime; offline tests cover validation and hardware separation.
 - Added synthetic DTC status/severity records and mask filtering, case-plan
   details in dashboard exports, and headless GUI/PDF tests, which have run.
-- Replaced the Plugin Management placeholder with a built-in inventory and
-  offline activation-profile editor. Installed entry-point plugins can be
-  explicitly allowlisted at startup; the GUI inventory and launcher remain
-  built-in-only and a shared live registry remains pending.
+- Replaced the Plugin Management placeholder with an inventory and offline
+  built-in activation-profile editor. Explicitly allowlisted external plugins
+  share the startup registry with the GUI; they run as trusted unsandboxed code.
+  Interactive visual validation remains pending.
 - Added opt-in synthetic negative, timeout, delay, custom-response and
-  request-sequence rules for offline simulation. These are not live ECU models.
-- Added a separate, explicitly authorized single-DID DoIP CLI and opt-in UDP
-  discovery, plus a transaction-backed Python adapter. Loopback tests cover
-  the networking path; CAN assessment integration and live interoperability
-  qualification remain pending.
+  request-sequence rules, a JSON rule editor, and multi-request console
+  sequences for offline simulation. These are not live ECU models.
+- Added an explicitly authorized single-DID DoIP CLI, opt-in UDP discovery, and
+  DoIP transport selection in shared CLI/GUI assessments and reports. DoIP
+  evidence is logical UDS data, not a TCP packet capture. Loopback tests cover
+  the networking path; live interoperability qualification remains pending.
+- Added opt-in SID 0x23 assessments with explicit ranges and size limits and
+  synthetic memory regions; offline tests do not establish that real memory
+  regions are safe to read.
 - Added an offline CAN/timing/target-address profile editor that saves a new
   YAML configuration without affecting the current session. Live settings
   changes and interactive visual validation remain pending.
@@ -91,10 +95,9 @@ Still pending or requiring separate design/qualification:
 - Independently supervised PCAN/ECU qualification, independent anomaly
   confirmation and sustained real-bench timing tests.
 - Additional ISO-TP timers/modes and broader transport qualification.
-- DoIP integration with the existing assessment/evidence workflow and live
-  interoperability qualification; the separate DoIP CLI is not that workflow.
+- DoIP TLS, IPv6, packet-level capture and broader interoperability support.
 - Further ECU-specific service/state response profiles and safe service coverage;
-  assessment currently supports SID 0x22 and opt-in SID 0x19 / 0x24 reads.
+  assessment supports SID 0x22 and opt-in SID 0x19 / 0x23 / 0x24 reads.
 - The registry requires async attack entrypoints for every registered plugin.
   Standalone legacy fuzzer classes and the low-level Security Access engine
   remain separate APIs, not registered synchronous plugin paths.

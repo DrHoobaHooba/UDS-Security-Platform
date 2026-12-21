@@ -12,22 +12,22 @@ from tkinter import StringVar, Text, ttk
 from uds_security_platform.config.models import AppConfig
 from uds_security_platform.core.exceptions import PlatformError
 
-from .simulation_runtime import run_simulated_request
+from .simulation_runtime import run_simulated_sequence
 
 
 class RequestConsoleTab(ttk.Frame):
-    """Send one bounded request to the virtual ECU without CAN hardware access."""
+    """Send a bounded request sequence to the virtual ECU without hardware access."""
 
     def __init__(self, parent: tk.Misc, config: AppConfig) -> None:
         super().__init__(parent)
         self._config = config
         self._worker: Thread | None = None
-        self._completed: queue.SimpleQueue[tuple[dict[str, str | None] | None, str | None]] = (
+        self._completed: queue.SimpleQueue[tuple[dict[str, object] | None, str | None]] = (
             queue.SimpleQueue()
         )
         self._task_lock = Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._task: asyncio.Task[dict[str, str | None]] | None = None
+        self._task: asyncio.Task[dict[str, object]] | None = None
         self._request = StringVar(value="22 F1 90")
 
         ttk.Label(self, text="UDS request console", style="App.Heading.TLabel").pack(
@@ -36,7 +36,8 @@ class RequestConsoleTab(ttk.Frame):
         ttk.Label(
             self,
             text=(
-                "Simulation only. Enter one UDS request as hexadecimal bytes. "
+                "Simulation only. Enter hex requests separated by semicolons (up to 32). "
+                "A sequence shares one simulated connection; each Send starts a new one. "
                 "Hardware transport is not available in this console."
             ),
             wraplength=900,
@@ -46,7 +47,7 @@ class RequestConsoleTab(ttk.Frame):
 
         controls = ttk.Frame(self)
         controls.pack(fill="x", padx=16, pady=4)
-        ttk.Label(controls, text="Request bytes").pack(side="left")
+        ttk.Label(controls, text="Request bytes / sequence").pack(side="left")
         self._request_entry = ttk.Entry(controls, textvariable=self._request)
         self._request_entry.pack(side="left", fill="x", expand=True, padx=8)
         self._send_button = ttk.Button(controls, text="Send in simulation", command=self._start)
@@ -66,9 +67,9 @@ class RequestConsoleTab(ttk.Frame):
         if self.is_running():
             return
         try:
-            request = bytes.fromhex(self._request.get())
-            if not request:
-                raise ValueError("request cannot be empty")
+            requests = [bytes.fromhex(part) for part in self._request.get().split(";")]
+            if not requests or len(requests) > 32 or any(not request for request in requests):
+                raise ValueError("enter 1..32 nonempty requests")
         except ValueError as exc:
             self._status.configure(text=f"Invalid hex request: {exc}")
             return
@@ -78,18 +79,21 @@ class RequestConsoleTab(ttk.Frame):
         self._status.configure(text="Exchanging request with the simulated ECU...")
         self._worker = Thread(
             target=self._execute,
-            args=(request,),
+            args=(requests,),
             name="uds-gui-request-console",
             daemon=False,
         )
         self._worker.start()
 
-    def _execute(self, request: bytes) -> None:
-        async def run() -> dict[str, str | None]:
+    def _execute(self, requests: list[bytes]) -> None:
+        async def run() -> dict[str, object]:
             with self._task_lock:
                 self._loop = asyncio.get_running_loop()
                 self._task = asyncio.current_task()
-            return await run_simulated_request(self._config, request)
+            results = await run_simulated_sequence(self._config, requests)
+            if len(results) == 1:
+                return dict(results[0])
+            return {"classification": "sequence_completed", "steps": results}
 
         try:
             self._completed.put((asyncio.run(run()), None))

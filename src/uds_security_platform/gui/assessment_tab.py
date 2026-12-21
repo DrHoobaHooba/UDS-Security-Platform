@@ -19,17 +19,22 @@ def _config_for_run(
     *,
     read_dtc_information: bool,
     read_scaling_data_by_identifier: bool,
+    read_memory_by_address: bool | None = None,
 ) -> AppConfig:
     allowed = config.access_profile.allowed_service_ids
     if read_dtc_information and 0x19 not in allowed:
         raise ConfigurationError("access profile does not allow service 0x19")
     if read_scaling_data_by_identifier and 0x24 not in allowed:
         raise ConfigurationError("access profile does not allow service 0x24")
+    if read_memory_by_address and 0x23 not in allowed:
+        raise ConfigurationError("access profile does not allow service 0x23")
     run_config = deepcopy(config)
     run_config.assessment.read_dtc_information = read_dtc_information
     run_config.assessment.read_scaling_data_by_identifier = (
         read_scaling_data_by_identifier
     )
+    if read_memory_by_address is not None:
+        run_config.assessment.read_memory_by_address = read_memory_by_address
     return run_config
 
 
@@ -45,11 +50,13 @@ class AssessmentTab(ttk.Frame):
             queue.SimpleQueue()
         )
         self._mode = StringVar(value="simulation")
+        self._transport = StringVar(value="can")
         self._authorize = BooleanVar(value=False)
         self._read_dtc = BooleanVar(value=config.assessment.read_dtc_information)
         self._read_scaling = BooleanVar(
             value=config.assessment.read_scaling_data_by_identifier
         )
+        self._read_memory = BooleanVar(value=config.assessment.read_memory_by_address)
 
         ttk.Label(self, text="Read-only UDS assessment", style="App.Heading.TLabel").pack(
             anchor="w", padx=16, pady=(16, 8)
@@ -58,7 +65,7 @@ class AssessmentTab(ttk.Frame):
             self,
             text=(
                 "Uses the configured DID allowlist and assessment limits. Hardware mode "
-                "requires the explicit authorization checkbox and configured CAN IDs."
+                "requires the explicit authorization checkbox and configured target."
             ),
             wraplength=900,
             justify="left",
@@ -91,6 +98,29 @@ class AssessmentTab(ttk.Frame):
         )
         self._preview_button.pack(side="right", padx=(8, 0))
 
+        transport_controls = ttk.Frame(self)
+        transport_controls.pack(fill="x", padx=16, pady=4)
+        ttk.Label(transport_controls, text="Transport").pack(side="left")
+        ttk.Combobox(
+            transport_controls, textvariable=self._transport, values=("can", "doip"),
+            state="readonly", width=8,
+        ).pack(side="left", padx=8)
+        tester = (
+            f"0x{config.doip.tester_address:04X}"
+            if config.doip.tester_address is not None else "unset"
+        )
+        target = (
+            f"0x{config.doip.target_address:04X}"
+            if config.doip.target_address is not None else "unset"
+        )
+        ttk.Label(
+            transport_controls,
+            text=(
+                f"DoIP YAML target: host={config.doip.host or 'unset'}, "
+                f"tester={tester}, ECU={target}"
+            ),
+        ).pack(side="left", padx=8)
+
         options = ttk.LabelFrame(self, text="Optional read-only services")
         options.pack(fill="x", padx=16, pady=(4, 8))
         allowed_services = set(config.access_profile.allowed_service_ids)
@@ -112,6 +142,15 @@ class AssessmentTab(ttk.Frame):
             variable=self._read_scaling,
         )
         self._read_scaling_check.pack(anchor="w", padx=8, pady=2)
+        self._read_memory_check = ttk.Checkbutton(
+            options,
+            text=(
+                "Read configured memory ranges (0x23; may expose sensitive data)"
+                + ("" if 0x23 in allowed_services else " - not permitted by access profile")
+            ),
+            variable=self._read_memory,
+        )
+        self._read_memory_check.pack(anchor="w", padx=8, pady=2)
 
         self._status = ttk.Label(self, text="Ready", style="App.Body.TLabel")
         self._status.pack(anchor="w", padx=16, pady=8)
@@ -127,9 +166,11 @@ class AssessmentTab(ttk.Frame):
                 self._config,
                 read_dtc_information=self._read_dtc.get(),
                 read_scaling_data_by_identifier=self._read_scaling.get(),
+                read_memory_by_address=self._read_memory.get(),
             )
             preview = AssessmentRunner(config).preview(
                 self._mode.get(), active_authorized=self._authorize.get(),
+                transport=self._transport.get(),
             )
         except (PlatformError, OSError, ValueError, RuntimeError) as exc:
             self._status.configure(text=f"Preview failed: {exc}")
@@ -153,6 +194,7 @@ class AssessmentTab(ttk.Frame):
                 self._config,
                 read_dtc_information=self._read_dtc.get(),
                 read_scaling_data_by_identifier=self._read_scaling.get(),
+                read_memory_by_address=self._read_memory.get(),
             )
             runner = AssessmentRunner(run_config)
         except (PlatformError, OSError, ValueError, RuntimeError) as exc:
@@ -164,16 +206,16 @@ class AssessmentTab(ttk.Frame):
         self._cancel_button.configure(state="normal")
         self._status.configure(text=f"Running {mode} assessment...")
         self._worker = Thread(
-            target=self._execute, args=(runner, mode, authorized),
+            target=self._execute, args=(runner, mode, authorized, self._transport.get()),
             name="uds-gui-assessment", daemon=False,
         )
         self._worker.start()
 
     def _execute(
-        self, runner: AssessmentRunner, mode: str, authorized: bool,
+        self, runner: AssessmentRunner, mode: str, authorized: bool, transport: str,
     ) -> None:
         try:
-            result = runner.run(mode, active_authorized=authorized)
+            result = runner.run(mode, active_authorized=authorized, transport=transport)
             self._completed.put((result, None))
         except (PlatformError, OSError, ValueError, RuntimeError) as exc:
             self._completed.put((None, f"{type(exc).__name__}: {exc}"))

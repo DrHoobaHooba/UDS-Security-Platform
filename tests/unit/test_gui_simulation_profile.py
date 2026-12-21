@@ -37,3 +37,14 @@ def test_synthetic_profile_rejects_invalid_values_and_odx_conflict() -> None:
     with pytest.raises(ConfigurationError, match="ODX"):
         build_simulation_profile(config, {"F190": "00"}, [])
     assert build_simulation_profile(config, None, []).simulation.did_values is None
+
+
+def test_scenario_editor_validates_and_copies_rules() -> None:
+    config = AppConfig()
+    rules = [{"request": "22F190", "action": "negative", "nrc": 34}]
+    updated = build_simulation_profile(config, None, [], rules)
+    rules[0]["nrc"] = 49
+    assert updated.simulation.scenarios[0]["nrc"] == 34
+    assert config.simulation.scenarios == []
+    with pytest.raises(ConfigurationError):
+        build_simulation_profile(config, None, [], [{"request": "22F190", "action": "invalid"}])

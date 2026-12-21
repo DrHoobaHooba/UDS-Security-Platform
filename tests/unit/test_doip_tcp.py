@@ -15,7 +15,12 @@ import pytest
 
 from uds_security_platform.client.doip_adapter import DoipTransportAdapter
 from uds_security_platform.client.ecu_client import ECUClient
-from uds_security_platform.core.exceptions import ProtocolError
+from uds_security_platform.config.models import AppConfig
+from uds_security_platform.core.exceptions import ConfigurationError, ProtocolError
+from uds_security_platform.integration.assessment import (
+    AssessmentRunner,
+    validate_assessment,
+)
 from uds_security_platform.transport.doip import (
     DoipMessage,
     DoipStreamDecoder,
@@ -26,12 +31,18 @@ from uds_security_platform.transport.doip_tcp import (
     DoipTcpTransport,
     DoipTimeoutError,
     discover_doip,
+    validate_doip_timeout,
 )
 
 TESTER = 0x0E00
 ENTITY = 0x0E80
 TARGET = 0x1000
 REQUEST = bytes.fromhex("22F190")
+
+
+def test_doip_timeout_rejects_extremely_large_integer() -> None:
+    with pytest.raises(ValueError, match="timeout must be finite"):
+        validate_doip_timeout(10 ** 1000)
 
 
 def _wire(kind: int, data: bytes = b"") -> bytes:
@@ -92,14 +103,14 @@ def _activate(connection: socket.socket) -> None:
     connection.sendall(response[3:])
 
 
-def _diagnostic_request(connection: socket.socket) -> None:
+def _diagnostic_request(connection: socket.socket, request: bytes = REQUEST) -> None:
     message = _receive(connection)
     assert message.payload_type == 0x8001
-    assert message.payload == struct.pack("!HH", TESTER, TARGET) + REQUEST
+    assert message.payload == struct.pack("!HH", TESTER, TARGET) + request
 
 
-def _ack(code: int = 0, source: int = TARGET) -> bytes:
-    return _wire(0x8002, struct.pack("!HHB", source, TESTER, code) + REQUEST)
+def _ack(code: int = 0, source: int = TARGET, request: bytes = REQUEST) -> bytes:
+    return _wire(0x8002, struct.pack("!HHB", source, TESTER, code) + request)
 
 
 def _diagnostic(payload: bytes, source: int = TARGET) -> bytes:
@@ -283,3 +294,155 @@ def test_cli_doip_read_uses_approved_profile_and_loopback_peer(
         ])
         assert cli.main() == 0
     assert '"response_hex": "62F1900102"' in capsys.readouterr().out
+
+
+def _assessment_config(tmp_path, port: int) -> AppConfig:
+    config = AppConfig()
+    config.reporting.output_dir = str(tmp_path)
+    config.doip.host = "127.0.0.1"
+    config.doip.port = port
+    config.doip.tester_address = TESTER
+    config.doip.target_address = TARGET
+    config.assessment.max_cases = 1
+    config.assessment.valid_only = True
+    return config
+
+
+def test_doip_assessment_records_logical_evidence_and_validates_artifacts(tmp_path) -> None:
+    def handler(connection: socket.socket) -> None:
+        _activate(connection)
+        for _ in range(3):
+            _diagnostic_request(connection)
+            connection.sendall(_ack() + _diagnostic(bytes.fromhex("62F1900102")))
+
+    with _tcp_peer(handler) as port:
+        config = _assessment_config(tmp_path, port)
+        config.protocol.p2_timeout_ms = 1000
+        runner = AssessmentRunner(config)
+        preview = runner.preview("hardware", active_authorized=True, transport="doip")
+        assert preview["transport"] == "doip"
+        summary = runner.run("hardware", active_authorized=True, transport="doip")
+    assert summary["status"] == "completed"
+    assert summary["transport"] == "doip"
+    assert "observed_frames" not in summary
+    assert summary["results"][0]["response_hex"] == "62F1900102"
+    assert validate_assessment(tmp_path / summary["run_id"])["valid"]
+    events = (tmp_path / summary["run_id"] / "events.jsonl").read_text(encoding="utf-8")
+    assert events.count('"event": "uds_tx_attempt"') == 3
+    assert '"frame":' not in events
+
+
+def test_doip_assessment_timeout_stops_without_post_health_retry(tmp_path) -> None:
+    def handler(connection: socket.socket) -> None:
+        _activate(connection)
+        _diagnostic_request(connection)
+        connection.sendall(_ack() + _diagnostic(bytes.fromhex("62F1900102")))
+        _diagnostic_request(connection)
+        connection.sendall(_ack())
+        time.sleep(0.2)
+        assert connection.recv(1) == b""
+
+    with _tcp_peer(handler) as port:
+        config = _assessment_config(tmp_path, port)
+        summary = AssessmentRunner(config).run(
+            "hardware", active_authorized=True, transport="doip",
+        )
+    assert summary["status"] == "inconclusive"
+    assert summary["results"][0]["classification"] == "timeout"
+    assert summary["stages"][-2]["name"] == "post_health"
+    assert summary["stages"][-2]["status"] == "blocked"
+    assert validate_assessment(tmp_path / summary["run_id"])["valid"]
+
+
+def test_doip_assessment_executes_authorized_memory_read(tmp_path) -> None:
+    request = bytes.fromhex("2312100002")
+
+    def handler(connection: socket.socket) -> None:
+        _activate(connection)
+        _diagnostic_request(connection)
+        connection.sendall(_ack() + _diagnostic(bytes.fromhex("62F1900102")))
+        _diagnostic_request(connection, request)
+        connection.sendall(_ack(request=request) + _diagnostic(bytes.fromhex("63AABB")))
+        _diagnostic_request(connection)
+        connection.sendall(_ack() + _diagnostic(bytes.fromhex("62F1900102")))
+
+    with _tcp_peer(handler) as port:
+        config = _assessment_config(tmp_path, port)
+        config.protocol.p2_timeout_ms = 1000
+        config.assessment.read_memory_by_address = True
+        config.assessment.memory_reads = [{"address": 0x1000, "size": 2}]
+        config.access_profile.allowed_service_ids = [0x22, 0x23]
+        config.access_profile.allowed_memory_ranges = [{"start": 0x1000, "end": 0x1001}]
+        config.access_profile.max_memory_read_bytes = 2
+        summary = AssessmentRunner(config).run(
+            "hardware", active_authorized=True, transport="doip",
+        )
+    assert summary["status"] == "completed"
+    assert summary["results"][0]["response_hex"] == "63AABB"
+    assert validate_assessment(tmp_path / summary["run_id"])["valid"]
+
+
+def test_doip_assessment_preflight_requires_authorization_before_transport_creation(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _assessment_config(tmp_path, 13400)
+    constructor = Mock()
+    monkeypatch.setattr("uds_security_platform.integration.assessment.DoipTcpTransport", constructor)
+    with pytest.raises(ConfigurationError, match="authorize"):
+        AssessmentRunner(config).preview("hardware", transport="doip")
+    constructor.assert_not_called()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_doip_assessment_rejects_out_of_range_memory_before_connecting(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _assessment_config(tmp_path, 13400)
+    config.assessment.read_memory_by_address = True
+    config.assessment.memory_reads = [{"address": 0x1000, "size": 2}]
+    config.access_profile.allowed_service_ids = [0x22, 0x23]
+    config.access_profile.allowed_memory_ranges = [{"start": 0x1000, "end": 0x1000}]
+    config.access_profile.max_memory_read_bytes = 2
+    constructor = Mock()
+    monkeypatch.setattr("uds_security_platform.integration.assessment.DoipTcpTransport", constructor)
+    with pytest.raises(ConfigurationError, match="outside"):
+        AssessmentRunner(config).preview("hardware", active_authorized=True, transport="doip")
+    constructor.assert_not_called()
+
+
+@pytest.mark.parametrize("timeout", [0, -1, float("nan"), 10 ** 1000])
+def test_doip_assessment_rejects_invalid_timing_before_connecting(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, timeout: float,
+) -> None:
+    config = _assessment_config(tmp_path, 13400)
+    config.protocol.request_timeout_ms = timeout
+    constructor = Mock()
+    monkeypatch.setattr("uds_security_platform.integration.assessment.DoipTcpTransport", constructor)
+    with pytest.raises(ConfigurationError, match="request_timeout_ms"):
+        AssessmentRunner(config).preview("hardware", active_authorized=True, transport="doip")
+    constructor.assert_not_called()
+
+
+def test_cli_doip_assessment_runs_configured_read_plan(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from uds_security_platform.cli import main as cli
+    from uds_security_platform.config.loader import ConfigLoader
+
+    def handler(connection: socket.socket) -> None:
+        _activate(connection)
+        for _ in range(3):
+            _diagnostic_request(connection)
+            connection.sendall(_ack() + _diagnostic(bytes.fromhex("62F1900102")))
+
+    with _tcp_peer(handler) as port:
+        config = _assessment_config(tmp_path, port)
+        config.protocol.p2_timeout_ms = 1000
+        path = tmp_path / "doip.yaml"
+        ConfigLoader().dump_app_config(config, path)
+        monkeypatch.setattr("sys.argv", [
+            "uds-sec", "assess", "--mode", "hardware", "--authorize-active",
+            "--assessment-transport", "doip", "--config", str(path),
+        ])
+        assert cli.main() == 0
+    assert '"transport": "doip"' in capsys.readouterr().out

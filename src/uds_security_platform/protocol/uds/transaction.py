@@ -8,6 +8,7 @@ from dataclasses import replace
 from threading import RLock
 
 from uds_security_platform.core.exceptions import ProtocolError
+from uds_security_platform.protocol.uds.memory import decode_memory_read
 from uds_security_platform.transport.exceptions import IsoTpTimeoutError
 from uds_security_platform.transport.isotp.transport import IsoTpTransport
 from uds_security_platform.transport.models import IsoTpChannelConfig
@@ -52,6 +53,13 @@ def response_is_pending(request: bytes, response: bytes) -> bool:
     if request[0] in {0x22, 0x24}:
         if len(request) != 3 or len(response) < 4 or response[1:3] != request[1:3]:
             raise ProtocolError("read-by-DID response does not match requested DID")
+    elif request[0] == 0x23:
+        try:
+            _, size = decode_memory_read(request)
+        except ValueError as exc:
+            raise ProtocolError("invalid memory-read request") from exc
+        if len(response) != size + 1:
+            raise ProtocolError("memory-read response length does not match requested size")
     elif request[0] in SUPPRESSIBLE_SERVICES and (
         len(request) < 2 or len(response) < 2 or response[1] != (request[1] & 0x7F)
     ):

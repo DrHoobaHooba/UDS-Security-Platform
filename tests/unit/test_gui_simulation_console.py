@@ -11,6 +11,7 @@ from uds_security_platform.core.exceptions import ConfigurationError
 from uds_security_platform.gui.simulation_runtime import (
     create_simulated_client,
     run_simulated_request,
+    run_simulated_sequence,
 )
 from uds_security_platform.integration.simulation import SimulatedEcuTransport
 from uds_security_platform.transport.base import TransportFrame
@@ -72,6 +73,20 @@ async def test_simulation_console_applies_negative_scenario() -> None:
     result = await run_simulated_request(config, bytes.fromhex("22F190"))
     assert result["response_hex"] == "7F2222"
     assert result["classification"] == "negative_response"
+
+
+@pytest.mark.asyncio
+async def test_simulation_console_sequence_shares_state_and_resets_between_runs() -> None:
+    config = AppConfig()
+    config.simulation.scenarios = [
+        {"request": "22F190", "after": ["3E00"], "action": "negative", "nrc": 34},
+    ]
+    results = await run_simulated_sequence(config, [bytes.fromhex("3E00"), bytes.fromhex("22F190")])
+    assert [item["response_hex"] for item in results] == ["7E00", "7F2222"]
+    fresh = await run_simulated_request(config, bytes.fromhex("22F190"))
+    assert fresh["classification"] == "positive_response"
+    with pytest.raises(ValueError, match="1..32"):
+        await run_simulated_sequence(config, [b"\x3e\x00"] * 33)
 
 
 def test_scenario_sequence_and_occurrence_control_synthetic_responses() -> None:

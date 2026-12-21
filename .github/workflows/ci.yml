@@ -30,6 +30,7 @@ jobs:
           src/uds_security_platform/transport/doip_tcp.py
           src/uds_security_platform/client/doip_adapter.py
           src/uds_security_platform/protocol/uds/transaction.py
+          src/uds_security_platform/protocol/uds/memory.py
           src/uds_security_platform/config/models.py
           src/uds_security_platform/config/loader.py
           src/uds_security_platform/integration/assessment.py

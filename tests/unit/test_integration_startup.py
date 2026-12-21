@@ -149,6 +149,20 @@ def test_external_plugin_cannot_replace_builtin(monkeypatch: pytest.MonkeyPatch)
         register_external_plugins(registry, enabled=True, names=["duplicate"])
 
 
+def test_external_plugin_cannot_use_disabled_builtin_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = Mock()
+    entry.name = "duplicate"
+    entry.load.return_value = ServiceDiscoveryAttackPlugin
+    monkeypatch.setattr(
+        "uds_security_platform.integration.plugin_registration.entry_points",
+        Mock(return_value=[entry]),
+    )
+    registry = PluginRegistry()
+    register_builtin_plugins(registry, enabled_plugin_ids=["did_enumeration.attack"])
+    with pytest.raises(PluginError, match="already registered"):
+        register_external_plugins(registry, enabled=True, names=["duplicate"])
+
+
 def test_startup_bootstrap_generates_default_and_verifies(tmp_path: Path) -> None:
     """Startup should generate default config, build container, and pass checks."""
 

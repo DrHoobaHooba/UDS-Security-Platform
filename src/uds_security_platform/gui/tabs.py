@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from tkinter import ttk
 
 from uds_security_platform.config.models import AppConfig
+from uds_security_platform.plugins.registry import PluginRegistry
 
 from .assessment_tab import AssessmentTab
 from .can_monitor_tab import CanMonitorTab
@@ -47,7 +48,9 @@ class TabRegistry:
         return sorted(self._tabs.values(), key=lambda item: (item.order, item.title))
 
 
-def create_default_tab_registry(config: AppConfig | None = None) -> TabRegistry:
+def create_default_tab_registry(
+    config: AppConfig | None = None, plugin_registry: PluginRegistry | None = None,
+) -> TabRegistry:
     """Create default navigation tabs for all major platform areas."""
     registry = TabRegistry()
     runtime_config = config or AppConfig()
@@ -57,7 +60,11 @@ def create_default_tab_registry(config: AppConfig | None = None) -> TabRegistry:
             tab_id="plugin_management",
             title="Plugin Management",
             order=10,
-            factory=lambda parent: PluginManagementTab(parent, runtime_config),
+            factory=lambda parent: (
+                PluginManagementTab(parent, runtime_config, plugin_registry)
+                if plugin_registry is not None
+                else PluginManagementTab(parent, runtime_config)
+            ),
         )
     )
     registry.register(
@@ -105,7 +112,11 @@ def create_default_tab_registry(config: AppConfig | None = None) -> TabRegistry:
             tab_id="attack_launcher",
             title="Attack Launcher",
             order=50,
-            factory=lambda parent: PluginLauncherTab(parent, runtime_config),
+            factory=lambda parent: (
+                PluginLauncherTab(parent, runtime_config, plugin_registry)
+                if plugin_registry is not None
+                else PluginLauncherTab(parent, runtime_config)
+            ),
         )
     )
     registry.register(

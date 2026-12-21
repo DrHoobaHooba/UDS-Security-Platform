@@ -15,6 +15,7 @@ from uds_security_platform.gui.plugin_runner import (
     PluginInventoryItem,
     SimulationPluginRunner,
 )
+from uds_security_platform.plugins.registry import PluginRegistry
 
 
 def build_plugin_activation_profile(
@@ -39,23 +40,33 @@ def build_plugin_activation_profile(
 
 
 class PluginManagementTab(ttk.Frame):
-    """Inspect built-ins and save a new activation profile for simulation use."""
+    """Inspect configured plugins and edit built-in activation."""
 
-    def __init__(self, parent: tk.Misc, config: AppConfig) -> None:
+    def __init__(
+        self, parent: tk.Misc, config: AppConfig, registry: PluginRegistry | None = None,
+    ) -> None:
         super().__init__(parent)
         self._config = config
         inventory_config = copy.deepcopy(config)
         inventory_config.plugins.enabled = []
+        inventory_config.plugins.allow_external = False
         runner = SimulationPluginRunner(inventory_config)
         self._items = {item.plugin_id: item for item in runner.list_inventory()}
         self._available_ids = set(self._items)
+        configured_runner = SimulationPluginRunner(config, registry)
+        external = [
+            item for item in configured_runner.list_inventory()
+            if configured_runner.is_external(item.plugin_id)
+        ]
+        self._items.update({item.plugin_id: item for item in external})
+        self._external_ids = {item.plugin_id for item in external}
         self._enabled_ids = (
             set(config.plugins.enabled) & self._available_ids
             if config.plugins.enabled else set(self._available_ids)
         )
         self._unknown_configured = set(config.plugins.enabled) - self._available_ids
 
-        ttk.Label(self, text="Built-in plugin management", style="App.Heading.TLabel").pack(
+        ttk.Label(self, text="Plugin management", style="App.Heading.TLabel").pack(
             anchor="w", padx=16, pady=(16, 8),
         )
         ttk.Label(
@@ -63,7 +74,8 @@ class PluginManagementTab(ttk.Frame):
             text=(
                 "Enable or disable built-in plugins and save a new YAML profile. "
                 "Changes do not affect this session; restart with the saved profile. "
-                "The launcher remains simulation-only. External plugin loading is not supported."
+                "External plugins are configured through the YAML allowlist and execute "
+                "trusted, unsandboxed Python, even when supplied a simulated ECU."
             ),
             wraplength=900,
             justify="left",
@@ -118,7 +130,9 @@ class PluginManagementTab(ttk.Frame):
                 values=(
                     item.version,
                     item.plugin_type,
-                    "Enabled" if item.plugin_id in self._enabled_ids else "Disabled",
+                    "External (trusted)" if item.plugin_id in self._external_ids else (
+                        "Enabled" if item.plugin_id in self._enabled_ids else "Disabled"
+                    ),
                     "Available" if item.simulation_launchable else "Not available",
                 ),
             )
@@ -145,6 +159,9 @@ class PluginManagementTab(ttk.Frame):
         selected = self._table.selection()
         if not selected:
             self._status.configure(text="Select one or more built-in plugins.")
+            return
+        if any(plugin_id in self._external_ids for plugin_id in selected):
+            self._status.configure(text="External plugin activation is controlled by the YAML allowlist.")
             return
         if not enabled and set(selected) >= self._enabled_ids:
             self._status.configure(text="At least one built-in plugin must remain enabled.")
@@ -211,7 +228,7 @@ class PluginManagementTab(ttk.Frame):
         errors = "; ".join(item.dependency_errors) or "None"
         return "\n".join((
             f"Plugin ID: {item.plugin_id}",
-            f"Activation: {'Enabled' if item.plugin_id in self._enabled_ids else 'Disabled'}",
+            f"Activation: {'External (trusted)' if item.plugin_id in self._external_ids else ('Enabled' if item.plugin_id in self._enabled_ids else 'Disabled')}",
             f"Version: {item.version}",
             f"Type: {item.plugin_type}",
             f"API version: {item.api_version}",

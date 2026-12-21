@@ -138,6 +138,22 @@ class ConfigLoader:
         app.transport.channel = str(transport.get("channel", app.transport.channel))
         app.transport.bitrate = int(transport.get("bitrate", app.transport.bitrate))
 
+        doip = data.get("doip", {})
+        if not isinstance(doip, dict):
+            raise ConfigurationError("doip must be a mapping")
+        host = doip.get("host")
+        if host is not None and (not isinstance(host, str) or not host.strip()):
+            raise ConfigurationError("doip.host must be a numeric IPv4 address or null")
+        app.doip.host = host
+        for field in ("port", "tester_address", "target_address", "version"):
+            value = doip.get(field, getattr(app.doip, field))
+            if (
+                (value is None and field in {"port", "version"})
+                or (value is not None and (isinstance(value, bool) or not isinstance(value, int)))
+            ):
+                raise ConfigurationError(f"doip.{field} must be an integer or null")
+            setattr(app.doip, field, value)
+
         protocol = data.get("protocol", {})
         app.protocol.request_timeout_ms = int(
             protocol.get("request_timeout_ms", app.protocol.request_timeout_ms)
@@ -250,6 +266,12 @@ class ConfigLoader:
             assessment.get("read_scaling_data_by_identifier", False),
             "assessment.read_scaling_data_by_identifier",
         )
+        app.assessment.read_memory_by_address = ConfigLoader._parse_bool(
+            assessment.get("read_memory_by_address", False),
+            "assessment.read_memory_by_address",
+        )
+        app.assessment.memory_reads = assessment.get("memory_reads", [])
+        app.assessment.decoded_memory_reads()
         if not 1 <= app.assessment.max_cases <= 256:
             raise ConfigurationError("assessment.max_cases must be in 1..256")
         if not 1 <= app.assessment.max_duration_s <= 300:
@@ -264,6 +286,8 @@ class ConfigLoader:
         app.simulation.decoded_dtcs()
         app.simulation.scenarios = simulation.get("scenarios", [])
         app.simulation.decoded_scenarios()
+        app.simulation.memory_regions = simulation.get("memory_regions", [])
+        app.simulation.decoded_memory_regions()
 
         description = data.get("description", {})
         if not isinstance(description, dict):
@@ -311,6 +335,9 @@ class ConfigLoader:
         ):
             raise ConfigurationError("access_profile.allowed_dids must be 16-bit integers or null")
         app.access_profile.allowed_dids = None if dids is None else list(dict.fromkeys(dids))
+        app.access_profile.allowed_memory_ranges = profile.get("allowed_memory_ranges", [])
+        app.access_profile.max_memory_read_bytes = profile.get("max_memory_read_bytes", 0)
+        app.access_profile.decoded_memory_ranges()
         app.access_profile.allow_malformed_reads = ConfigLoader._parse_bool(
             profile.get("allow_malformed_reads", app.access_profile.allow_malformed_reads),
             "access_profile.allow_malformed_reads",

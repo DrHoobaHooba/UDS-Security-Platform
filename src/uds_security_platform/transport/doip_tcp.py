@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ipaddress
-import math
 import socket
 import struct
 import time
@@ -47,7 +46,7 @@ def _address(value: int, name: str) -> None:
 
 
 def validate_doip_timeout(value: float) -> None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value <= 30:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 30:
         raise ValueError("timeout must be finite and in (0, 30] seconds")
 
 

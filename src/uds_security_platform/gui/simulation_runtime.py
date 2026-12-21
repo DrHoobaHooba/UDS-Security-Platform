@@ -44,6 +44,7 @@ def create_simulated_client(config: AppConfig) -> ECUClient:
         did_values=simulation_did_values(config, description),
         dtcs=config.simulation.decoded_dtcs(),
         scenarios=config.simulation.decoded_scenarios(),
+        memory_regions=config.simulation.decoded_memory_regions(),
     )
     return ECUClient(transport=IsoTpTransportAdapter(
         transport,
@@ -57,27 +58,40 @@ async def run_simulated_request(
     config: AppConfig, request: bytes,
 ) -> dict[str, str | None]:
     """Exchange one classic-CAN single-frame request with the virtual ECU."""
-    if not isinstance(request, bytes) or not request:
-        raise ValueError("request must be non-empty bytes")
+    return (await run_simulated_sequence(config, [request]))[0]
+
+
+async def run_simulated_sequence(
+    config: AppConfig, requests: list[bytes],
+) -> list[dict[str, str | None]]:
+    """Exchange up to 32 requests on one simulated connection."""
+    if not isinstance(requests, list) or not 1 <= len(requests) <= 32:
+        raise ValueError("sequence must contain 1..32 requests")
     address_bytes = int(config.assessment.tx_address is not None)
-    if len(request) > 7 - address_bytes:
-        raise ValueError("simulation request must fit one classic-CAN ISO-TP frame")
+    for request in requests:
+        if not isinstance(request, bytes) or not request:
+            raise ValueError("request must be non-empty bytes")
+        if len(request) > 7 - address_bytes:
+            raise ValueError("simulation request must fit one classic-CAN ISO-TP frame")
     client = create_simulated_client(config)
+    results: list[dict[str, str | None]] = []
     try:
         await client.connect()
-        response = await client.exchange(request)
+        for request in requests:
+            response = await client.exchange(request)
+            if response is None:
+                classification = "no_response"
+            elif response and response[0] == 0x7F:
+                classification = "negative_response"
+            elif response and response[0] == (request[0] + 0x40) & 0xFF:
+                classification = "positive_response"
+            else:
+                classification = "other_response"
+            results.append({
+                "request_hex": request.hex().upper(),
+                "response_hex": None if response is None else response.hex().upper(),
+                "classification": classification,
+            })
     finally:
         await client.disconnect()
-    if response is None:
-        classification = "no_response"
-    elif response and response[0] == 0x7F:
-        classification = "negative_response"
-    elif response and response[0] == (request[0] + 0x40) & 0xFF:
-        classification = "positive_response"
-    else:
-        classification = "other_response"
-    return {
-        "request_hex": request.hex().upper(),
-        "response_hex": None if response is None else response.hex().upper(),
-        "classification": classification,
-    }
+    return results

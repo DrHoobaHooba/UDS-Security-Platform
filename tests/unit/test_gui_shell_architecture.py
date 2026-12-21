@@ -14,6 +14,7 @@ from uds_security_platform.gui.tabs import (
     TabRegistry,
     create_default_tab_registry,
 )
+from uds_security_platform.plugins.registry import PluginRegistry
 
 
 def test_default_tab_registry_contains_required_sections() -> None:
@@ -55,6 +56,20 @@ def test_plugin_management_factory_uses_configured_view(monkeypatch: pytest.Monk
     parent = Mock()
     assert definition.factory(parent) is view.return_value
     view.assert_called_once_with(parent, config)
+
+
+def test_plugin_tabs_share_startup_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = AppConfig()
+    shared = PluginRegistry()
+    management, launcher = Mock(), Mock()
+    monkeypatch.setattr(tabs, "PluginManagementTab", management)
+    monkeypatch.setattr(tabs, "PluginLauncherTab", launcher)
+    definitions = {tab.tab_id: tab for tab in create_default_tab_registry(config, shared).list_ordered()}
+    parent = Mock()
+    definitions["plugin_management"].factory(parent)
+    definitions["attack_launcher"].factory(parent)
+    management.assert_called_once_with(parent, config, shared)
+    launcher.assert_called_once_with(parent, config, shared)
 
 
 def test_transport_configuration_factory_uses_configured_view(monkeypatch: pytest.MonkeyPatch) -> None:

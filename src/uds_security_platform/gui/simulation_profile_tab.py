@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import tkinter as tk
 from copy import deepcopy
 from pathlib import Path
-from tkinter import BooleanVar, StringVar, filedialog, ttk
+from tkinter import BooleanVar, StringVar, Text, filedialog, ttk
+from typing import Any
 
 import yaml
 
@@ -18,6 +20,7 @@ def build_simulation_profile(
     config: AppConfig,
     did_values: dict[str, str] | None,
     dtcs: list[dict[str, str | int]],
+    scenarios: list[dict[str, Any]] | None = None,
 ) -> AppConfig:
     """Validate an independent simulation profile without opening a transport."""
     if did_values is not None and config.description.file:
@@ -25,8 +28,11 @@ def build_simulation_profile(
     updated = deepcopy(config)
     updated.simulation.did_values = deepcopy(did_values)
     updated.simulation.dtcs = deepcopy(dtcs)
+    if scenarios is not None:
+        updated.simulation.scenarios = deepcopy(scenarios)
     updated.simulation.decoded_did_values()
     updated.simulation.decoded_dtcs()
+    updated.simulation.decoded_scenarios()
     return updated
 
 
@@ -42,7 +48,7 @@ def _byte_value(value: str, name: str) -> int:
 
 
 class SimulationProfileTab(ttk.Frame):
-    """Edit a synthetic DID/DTC map and save a new configuration."""
+    """Edit synthetic DID/DTC data and scenario rules in a new configuration."""
 
     def __init__(self, parent: tk.Misc, config: AppConfig) -> None:
         super().__init__(parent)
@@ -114,6 +120,12 @@ class SimulationProfileTab(ttk.Frame):
         dtc_scroll.pack(side="right", fill="y")
         for item in config.simulation.dtcs:
             self._dtcs.insert("", "end", values=(item["code"], item["status"], item["severity"]))
+        ttk.Label(self, text="Scenario rules (JSON array; first matching rule wins)").pack(
+            anchor="w", padx=16, pady=(8, 0),
+        )
+        self._scenarios = Text(self, height=4, wrap="word")
+        self._scenarios.pack(fill="x", padx=16)
+        self._scenarios.insert("1.0", json.dumps(config.simulation.scenarios, indent=2))
         actions = ttk.Frame(self)
         actions.pack(anchor="w", padx=16, pady=8)
         ttk.Button(actions, text="Remove selected DTC", command=lambda: self._remove(self._dtcs)).pack(
@@ -180,7 +192,10 @@ class SimulationProfileTab(ttk.Frame):
     def _save(self) -> None:
         try:
             dids, dtcs = self._values()
-            profile = build_simulation_profile(self._config, dids, dtcs)
+            scenarios = json.loads(self._scenarios.get("1.0", "end"))
+            if not isinstance(scenarios, list):
+                raise TypeError("scenario rules must be a JSON array")
+            profile = build_simulation_profile(self._config, dids, dtcs, scenarios)
         except (PlatformError, ValueError, TypeError) as exc:
             self._status.configure(text=f"Invalid simulation profile: {exc}")
             return

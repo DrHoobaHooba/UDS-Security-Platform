@@ -1,6 +1,6 @@
 # Plugin Architecture
 
-The platform provides a registry-driven plugin system with lifecycle isolation and compatibility validation.
+The platform provides a registry-driven plugin system with lifecycle handling and compatibility validation.
 
 ## Core plugin modules
 
@@ -51,15 +51,19 @@ plugins:
 Loading executes arbitrary installed Python code with the application's
 permissions, including during startup; it is not sandboxed. Only allow trusted
 packages. Missing or ambiguous entry-point names and duplicate plugin IDs
-fail startup. The GUI's built-in plugin inventory and launcher do not include
-external plugins; use the startup registry programmatically.
+fail startup. Built-in IDs are reserved even when the corresponding built-in
+plugin is disabled. The GUI inventory and launcher share the startup registry
+and show configured external plugins; editing their allowlist remains a YAML
+configuration operation.
 
-The GUI Plugin Management tab shows built-in plugin metadata, dependency errors
-and simulation-launcher availability. It can save a new YAML profile with a
+The GUI Plugin Management tab shows plugin metadata, dependency errors
+and launcher availability. It can save a new YAML profile with a
 nonempty selection of enabled built-ins; it does not change the active session,
-load external plugins or execute plugins. An empty `plugins.enabled` list
-selects all built-ins; a non-empty list filters them. The inventory is separate
-from other programmatic registries.
+change the external allowlist or execute plugins. An empty `plugins.enabled` list
+selects all built-ins; a non-empty list filters them. The launcher asks for
+confirmation before executing an external plugin. Providing a simulated client
+does not sandbox external code or enforce its case limits; trusted code can
+independently access files, networks and hardware.
 
 ## Execution flow
 

@@ -408,6 +408,108 @@ def test_read_only_assessment_can_include_bounded_scaling_data_reads(
     assert "0x24" in summary["coverage"]["services_tested"]
 
 
+@pytest.mark.parametrize("extended", [False, True])
+def test_memory_read_preview_and_simulation_support_addressing_modes(
+    tmp_path: Path, extended: bool,
+) -> None:
+    config = config_at(tmp_path)
+    config.assessment.max_cases = 1
+    config.assessment.read_memory_by_address = True
+    config.assessment.memory_reads = [{"address": 0x10000000, "size": 3}]
+    config.access_profile.allowed_service_ids = [0x22, 0x23]
+    config.access_profile.allowed_memory_ranges = [{"start": 0x10000000, "end": 0x10000002}]
+    config.access_profile.max_memory_read_bytes = 3
+    config.simulation.memory_regions = [{"address": 0x10000000, "data": "AABBCC"}]
+    if extended:
+        config.assessment.tx_address = 0xAA
+        config.assessment.rx_address = 0xBB
+        config.assessment.addressing_mode = "extended"
+    runner = AssessmentRunner(config)
+    assert runner.preview("simulation")["cases"][0]["request_hex"] == "23141000000003"
+    summary = runner.run("simulation")
+    assert summary["status"] == "completed"
+    assert summary["results"][0]["response_hex"] == "63AABBCC"
+    assert "0x23" in summary["coverage"]["services_tested"]
+
+
+@pytest.mark.parametrize(
+    ("reads", "ranges", "limit"),
+    [
+        ([{"address": 0x1000, "size": 2}], [], 2),
+        ([{"address": 0x1000, "size": 2}], [{"start": 0x1000, "end": 0x1000}], 2),
+        ([{"address": 0x1000, "size": 2}], [{"start": 0x1000, "end": 0x1001}], 1),
+        ([{"address": 0xFFFFFFFF, "size": 2}], [{"start": 0, "end": 0xFFFFFFFF}], 2),
+        ([{"address": 0x1000, "size": 0}], [{"start": 0, "end": 0xFFFF}], 2),
+        ([{"address": True, "size": 1}], [{"start": 0, "end": 0xFFFF}], 2),
+        (
+            [{"address": 0x1000, "size": 1}, {"address": 0x2000, "size": 1}],
+            [{"start": 0x1000, "end": 0x1000}], 1,
+        ),
+    ],
+)
+def test_memory_read_preflight_rejects_unapproved_spans(
+    tmp_path: Path, reads: list[dict], ranges: list[dict], limit: int,
+) -> None:
+    config = config_at(tmp_path)
+    config.assessment.read_memory_by_address = True
+    config.assessment.memory_reads = reads
+    config.assessment.max_cases = 1
+    config.access_profile.allowed_service_ids = [0x22, 0x23]
+    config.access_profile.allowed_memory_ranges = ranges
+    config.access_profile.max_memory_read_bytes = limit
+    factory = Mock()
+    with pytest.raises(ConfigurationError):
+        AssessmentRunner(config, factory).preview("hardware", active_authorized=True)
+    factory.assert_not_called()
+    assert not list(tmp_path.iterdir())
+
+
+def test_memory_read_requires_service_permission(tmp_path: Path) -> None:
+    config = config_at(tmp_path)
+    config.assessment.read_memory_by_address = True
+    config.assessment.memory_reads = [{"address": 0x1000, "size": 1}]
+    with pytest.raises(ConfigurationError, match="does not allow ReadMemoryByAddress"):
+        AssessmentRunner(config).preview("simulation")
+
+
+def test_memory_read_rejects_short_positive_response() -> None:
+    peer = Peer([single(bytes.fromhex("63AA"))])
+    transaction = UdsTransaction(IsoTpTransport(peer), IsoTpChannelConfig(0x700, 0x708))
+    with pytest.raises(ProtocolError, match="response length"):
+        transaction.exchange(bytes.fromhex("2312100002"), 1)
+
+
+def test_memory_read_loads_yaml_and_rejects_unmapped_synthetic_memory(tmp_path: Path) -> None:
+    config_path = tmp_path / "memory.yaml"
+    config_path.write_text(
+        "assessment:\n  read_memory_by_address: true\n  max_cases: 1\n"
+        "  memory_reads: [{address: 0x1000, size: 2}]\n"
+        "access_profile:\n  allowed_service_ids: [0x22, 0x23]\n"
+        "  max_memory_read_bytes: 2\n"
+        "  allowed_memory_ranges: [{start: 0x1000, end: 0x1001}]\n",
+        encoding="utf-8",
+    )
+    config = ConfigLoader().load_app_config(config_path)
+    config.reporting.output_dir = str(tmp_path / "reports")
+    summary = AssessmentRunner(config).run("simulation")
+    assert summary["results"][0]["response_hex"] == "7F2331"
+
+
+def test_memory_reads_respect_case_budget(tmp_path: Path) -> None:
+    config = config_at(tmp_path)
+    config.assessment.max_cases = 1
+    config.assessment.read_memory_by_address = True
+    config.assessment.memory_reads = [
+        {"address": 0x1000, "size": 1}, {"address": 0x1001, "size": 1},
+    ]
+    config.access_profile.allowed_service_ids = [0x22, 0x23]
+    config.access_profile.allowed_memory_ranges = [{"start": 0x1000, "end": 0x1001}]
+    config.access_profile.max_memory_read_bytes = 1
+    preview = AssessmentRunner(config).preview("simulation")
+    assert preview["cases"][0]["request_hex"] == "2312100001"
+    assert preview["omitted_optional_requests"] == ["2312100101"]
+
+
 def test_preview_matches_executed_cases_without_opening_transport(tmp_path: Path) -> None:
     config = config_at(tmp_path)
     config.assessment.valid_only = True

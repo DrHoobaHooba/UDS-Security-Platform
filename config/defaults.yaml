@@ -12,6 +12,13 @@ transport:
   channel: "PCAN_USBBUS1"
   bitrate: 250000
 
+doip:
+  host: null
+  port: 13400
+  tester_address: null
+  target_address: null
+  version: 2
+
 protocol:
   request_timeout_ms: 1500
   p2_timeout_ms: 50
@@ -37,6 +44,7 @@ simulation:
   did_values: null
   dtcs: []
   scenarios: []
+  memory_regions: []
 
 assessment:
   # Confirm actual ECU CAN IDs before using active hardware mode.
@@ -49,6 +57,13 @@ assessment:
   valid_only: false
   read_dtc_information: false
   read_scaling_data_by_identifier: false
+  read_memory_by_address: false
+  memory_reads: []
+
+access_profile:
+  # Memory reads remain disabled until both an explicit range and size limit are supplied.
+  allowed_memory_ranges: []
+  max_memory_read_bytes: 0
 
 description:
   # Relative paths are resolved from this YAML file's directory.

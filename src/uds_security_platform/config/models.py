@@ -35,6 +35,17 @@ class TransportConfig:
 
 
 @dataclass(slots=True)
+class DoipConfig:
+    """Explicit DoIP assessment target; unset by default."""
+
+    host: str | None = None
+    port: int = 13400
+    tester_address: int | None = None
+    target_address: int | None = None
+    version: int = 2
+
+
+@dataclass(slots=True)
 class ProtocolConfig:
     """Protocol timing defaults and request behavior settings."""
 
@@ -102,6 +113,29 @@ class SimulationConfig:
     did_values: dict[str, str] | None = None
     dtcs: list[dict[str, str | int]] = field(default_factory=list)
     scenarios: list[dict[str, Any]] = field(default_factory=list)
+    memory_regions: list[dict[str, Any]] = field(default_factory=list)
+
+    def decoded_memory_regions(self) -> list[tuple[int, bytes]]:
+        if not isinstance(self.memory_regions, list) or len(self.memory_regions) > 64:
+            raise ConfigurationError("simulation.memory_regions must contain at most 64 regions")
+        result: list[tuple[int, bytes]] = []
+        for region in self.memory_regions:
+            if not isinstance(region, dict) or set(region) != {"address", "data"}:
+                raise ConfigurationError("simulation memory regions require address and data")
+            address, data = region["address"], region["data"]
+            if isinstance(address, bool) or not isinstance(address, int) or not 0 <= address <= 0xFFFFFFFF:
+                raise ConfigurationError("simulation memory address must be a 32-bit integer")
+            if (
+                not isinstance(data, str) or not 2 <= len(data) <= 8192 or len(data) % 2
+                or any(c not in "0123456789abcdefABCDEF" for c in data)
+            ):
+                raise ConfigurationError("simulation memory data must be 1..4096 hexadecimal bytes")
+            value = bytes.fromhex(data)
+            end = address + len(value) - 1
+            if end > 0xFFFFFFFF or any(address <= start + len(previous) - 1 and start <= end for start, previous in result):
+                raise ConfigurationError("simulation memory regions overlap or exceed the address space")
+            result.append((address, value))
+        return result
 
     def decoded_scenarios(self) -> list[SimulationScenario]:
         if not isinstance(self.scenarios, list) or len(self.scenarios) > 64:
@@ -232,9 +266,28 @@ class AssessmentConfig:
     valid_only: bool = False
     read_dtc_information: bool = False
     read_scaling_data_by_identifier: bool = False
+    read_memory_by_address: bool = False
+    memory_reads: list[dict[str, int]] = field(default_factory=list)
     tx_address: int | None = None
     rx_address: int | None = None
     addressing_mode: Literal["normal", "extended", "mixed"] | None = None
+
+    def decoded_memory_reads(self) -> list[tuple[int, int]]:
+        from uds_security_platform.protocol.uds.memory import encode_memory_read
+
+        if not isinstance(self.memory_reads, list) or len(self.memory_reads) > 64:
+            raise ConfigurationError("assessment.memory_reads must contain at most 64 requests")
+        result: list[tuple[int, int]] = []
+        for item in self.memory_reads:
+            if not isinstance(item, dict) or set(item) != {"address", "size"}:
+                raise ConfigurationError("memory reads require address and size")
+            address, size = item["address"], item["size"]
+            try:
+                encode_memory_read(address, size)
+            except ValueError as exc:
+                raise ConfigurationError(f"invalid memory read: {exc}") from exc
+            result.append((address, size))
+        return result
 
 
 @dataclass(slots=True)
@@ -256,6 +309,31 @@ class AccessProfileConfig:
     allow_malformed_reads: bool = True
     max_cases: int = 256
     max_duration_s: int = 300
+    allowed_memory_ranges: list[dict[str, int]] = field(default_factory=list)
+    max_memory_read_bytes: int = 0
+
+    def decoded_memory_ranges(self) -> list[tuple[int, int]]:
+        if not isinstance(self.allowed_memory_ranges, list) or len(self.allowed_memory_ranges) > 64:
+            raise ConfigurationError("access_profile.allowed_memory_ranges must contain at most 64 ranges")
+        if (
+            isinstance(self.max_memory_read_bytes, bool)
+            or not isinstance(self.max_memory_read_bytes, int)
+            or not 0 <= self.max_memory_read_bytes <= 256
+        ):
+            raise ConfigurationError("access_profile.max_memory_read_bytes must be in 0..256")
+        result: list[tuple[int, int]] = []
+        for item in self.allowed_memory_ranges:
+            if not isinstance(item, dict) or set(item) != {"start", "end"}:
+                raise ConfigurationError("memory ranges require inclusive start and end")
+            start, end = item["start"], item["end"]
+            if (
+                isinstance(start, bool) or not isinstance(start, int)
+                or isinstance(end, bool) or not isinstance(end, int)
+                or not 0 <= start <= end <= 0xFFFFFFFF
+            ):
+                raise ConfigurationError("memory range must use ordered 32-bit addresses")
+            result.append((start, end))
+        return result
 
 
 @dataclass(slots=True)
@@ -265,6 +343,7 @@ class AppConfig:
     application: ApplicationConfig = field(default_factory=ApplicationConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     transport: TransportConfig = field(default_factory=TransportConfig)
+    doip: DoipConfig = field(default_factory=DoipConfig)
     protocol: ProtocolConfig = field(default_factory=ProtocolConfig)
     plugins: PluginConfig = field(default_factory=PluginConfig)
     reporting: ReportingConfig = field(default_factory=ReportingConfig)

@@ -8,21 +8,23 @@ import queue
 import tkinter as tk
 from dataclasses import asdict
 from threading import Lock, Thread
-from tkinter import StringVar, Text, ttk
+from tkinter import StringVar, Text, messagebox, ttk
 
 from uds_security_platform.config.models import AppConfig
 from uds_security_platform.core.exceptions import PlatformError
 from uds_security_platform.core.models import PluginResult
 from uds_security_platform.gui.plugin_runner import SimulationPluginRunner
-from uds_security_platform.plugins.registry import PluginExecutionResult
+from uds_security_platform.plugins.registry import PluginExecutionResult, PluginRegistry
 
 
 class PluginLauncherTab(ttk.Frame):
-    """Launch a bounded built-in plugin against the virtual ECU."""
+    """Launch a registered plugin with a virtual ECU client."""
 
-    def __init__(self, parent: tk.Misc, config: AppConfig) -> None:
+    def __init__(
+        self, parent: tk.Misc, config: AppConfig, registry: PluginRegistry | None = None,
+    ) -> None:
         super().__init__(parent)
-        self._executor = SimulationPluginRunner(config)
+        self._executor = SimulationPluginRunner(config, registry)
         self._worker: Thread | None = None
         self._completed: queue.SimpleQueue[
             tuple[PluginExecutionResult | None, str | None]
@@ -41,8 +43,9 @@ class PluginLauncherTab(ttk.Frame):
         ttk.Label(
             self,
             text=(
-                "Runs registered async attack plugins against the built-in virtual ECU only. "
-                "This launcher has no hardware mode."
+                "Supplies a virtual ECU to registered async attack plugins. "
+                "External plugins are trusted Python code, not sandboxed, and can access "
+                "hardware, files and networks or ignore limits independently of the supplied client."
             ),
             wraplength=900,
             justify="left",
@@ -95,6 +98,14 @@ class PluginLauncherTab(ttk.Frame):
                 raise ValueError("case limit must be in 1..10000")
         except ValueError as exc:
             self._status.configure(text=f"Invalid case limit: {exc}")
+            return
+        if self._executor.is_external(self._plugin_id.get()) and not messagebox.askyesno(
+            "Run trusted external plugin?",
+            "This plugin runs arbitrary Python with your permissions. Simulation does not "
+            "sandbox it or enforce case limits, or prevent hardware and network access. "
+            "Continue only if you trust it.",
+            parent=self,
+        ):
             return
         self._run_button.configure(state="disabled")
         self._cancel_button.configure(state="normal")

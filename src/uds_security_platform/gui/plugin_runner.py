@@ -9,7 +9,9 @@ from pathlib import Path
 from uds_security_platform.config.models import AppConfig
 from uds_security_platform.core.exceptions import PluginError
 from uds_security_platform.integration.plugin_registration import (
+    BUILTIN_PLUGIN_FACTORIES,
     register_builtin_plugins,
+    register_external_plugins,
 )
 from uds_security_platform.plugins.base import BasePlugin, PluginContext
 from uds_security_platform.plugins.interfaces import AttackPlugin
@@ -23,7 +25,7 @@ from .simulation_runtime import create_simulated_client
 
 @dataclass(frozen=True, slots=True)
 class PluginInventoryItem:
-    """Snapshot of one configured built-in plugin in the GUI registry."""
+    """Snapshot of one configured plugin in the GUI registry."""
 
     plugin_id: str
     version: str
@@ -39,14 +41,23 @@ class PluginInventoryItem:
 class SimulationPluginRunner:
     """Run registered async attack plugins only against the virtual ECU."""
 
-    def __init__(self, config: AppConfig) -> None:
+    def __init__(self, config: AppConfig, registry: PluginRegistry | None = None) -> None:
         self.config = config
-        self.registry = PluginRegistry()
-        enabled = list(config.plugins.enabled) or None
-        register_builtin_plugins(self.registry, enabled_plugin_ids=enabled)
+        if registry is None:
+            registry = PluginRegistry()
+            enabled = list(config.plugins.enabled) or None
+            register_builtin_plugins(registry, enabled_plugin_ids=enabled)
+            register_external_plugins(
+                registry, enabled=config.plugins.allow_external,
+                names=config.plugins.external_entry_points,
+            )
+        self.registry = registry
+
+    def is_external(self, plugin_id: str) -> bool:
+        return self.registry.get(plugin_id) is not None and plugin_id not in BUILTIN_PLUGIN_FACTORIES
 
     def list_plugin_ids(self) -> list[str]:
-        """Return registered built-in attack plugins with native async support."""
+        """Return registered attack plugins with native async support."""
         plugin_ids = []
         for plugin_id in self.registry.list_ids():
             plugin = self.registry.get(plugin_id)
@@ -58,7 +69,7 @@ class SimulationPluginRunner:
         return plugin_ids
 
     def list_inventory(self) -> list[PluginInventoryItem]:
-        """Describe registered built-ins without invoking plugin lifecycle methods."""
+        """Describe registered plugins without invoking plugin lifecycle methods."""
         launchable = set(self.list_plugin_ids())
         dependency_errors = self.registry.validate_all_dependencies()
         plugins = sorted(

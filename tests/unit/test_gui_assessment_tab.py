@@ -47,3 +47,19 @@ def test_gui_can_disable_preconfigured_disallowed_services() -> None:
     )
     assert not run_config.assessment.read_dtc_information
     assert not run_config.assessment.read_scaling_data_by_identifier
+
+
+def test_gui_memory_option_requires_permission_and_does_not_mutate_config() -> None:
+    config = AppConfig()
+    with pytest.raises(ConfigurationError, match="0x23"):
+        _config_for_run(
+            config, read_dtc_information=False,
+            read_scaling_data_by_identifier=False, read_memory_by_address=True,
+        )
+    config.access_profile.allowed_service_ids.append(0x23)
+    run_config = _config_for_run(
+        config, read_dtc_information=False,
+        read_scaling_data_by_identifier=False, read_memory_by_address=True,
+    )
+    assert run_config.assessment.read_memory_by_address
+    assert not config.assessment.read_memory_by_address

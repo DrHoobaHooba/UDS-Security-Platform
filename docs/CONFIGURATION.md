@@ -21,6 +21,10 @@ This document describes the current configuration model, loader behavior, and st
 	- can_interface
 	- channel
 	- bitrate
+- doip
+	- host / port: explicitly configured numeric IPv4 target and TCP port
+	- tester_address / target_address: tester and physical ECU logical addresses
+	- version: DoIP protocol version 2 or 3
 - protocol
 	- request_timeout_ms
 	- p2_timeout_ms
@@ -38,6 +42,7 @@ This document describes the current configuration model, loader behavior, and st
 	- did_values: optional mapping of four-digit hexadecimal DID strings to synthetic hexadecimal data strings
 	- dtcs: up to 256 synthetic DTC records with hexadecimal code, status byte and severity byte
 	- scenarios: optional deterministic response rules, applied only in simulation
+	- memory_regions: optional synthetic address/data regions, applied only in simulation
 - assessment
 	- tx_id / rx_id: explicit hardware target identifiers; null by default
 	- is_extended_id: CAN identifier format (11-bit or 29-bit)
@@ -49,16 +54,18 @@ This document describes the current configuration model, loader behavior, and st
 	- valid_only: valid requests only; false retains length mutations
 	- read_dtc_information: optionally include bounded ReadDTCInformation subfunctions 0x01, 0x02, 0x07 and 0x0A
 	- read_scaling_data_by_identifier: optionally query each configured DID with read-only SID 0x24
+	- read_memory_by_address / memory_reads: opt-in explicit SID 0x23 address/size requests
 - description
 	- file: optional `.odx`, `.odx-d` or `.pdx` path
 	- variant: exact diagnostic layer name; required for ambiguous inputs
 	- services: optional exact read-service names; empty selects all supported reads
 - access_profile
 	- name: operator label for the local policy
-	- allowed_service_ids: UDS service allowlist (assessment uses 0x22 and optional 0x19 / 0x24)
+	- allowed_service_ids: UDS service allowlist (assessment uses 0x22 and optional 0x19 / 0x23 / 0x24)
 	- allowed_dids: optional stricter DID allowlist; null inherits assessment.dids
 	- allow_malformed_reads: whether the bounded assessment may include invalid-length 0x22 cases
 	- max_cases / max_duration_s: profile upper bounds for assessment scope
+	- allowed_memory_ranges / max_memory_read_bytes: explicit SID 0x23 safety limits
 
 ## GUI transport profile editor
 
@@ -82,7 +89,7 @@ the existing explicit authorization.
 ## GUI synthetic-profile editor
 
 The Simulation Profile tab adds, updates and removes synthetic DID and DTC
-records, then saves a new YAML configuration without changing the running
+records, edits scenario rules as a JSON array, then saves a new YAML configuration without changing the running
 session. Disable custom DIDs to retain default or ODX-generated values; an
 enabled empty map simulates no supported DIDs. Custom DIDs cannot be combined
 with an ODX/PDX description. The saved file contains the entire configuration;
@@ -162,11 +169,10 @@ paths are relative to the new YAML when on the same filesystem drive.
 
 ## Bounded read-only assessments
 
-### DoIP: explicit single-DID read and discovery
+### DoIP reads, assessments and discovery
 
-DoIP is a separate IPv4 TCP path; it is **not** wired into the CAN assessment
-runner, GUI, campaign evidence or artifact validation. The CLI sends only one
-SID 0x22 request and requires active authorization, an explicit IP address,
+The `doip-read` CLI sends only one SID 0x22 request and requires active
+authorization, an explicit IP address,
 tester and physical ECU logical addresses, and a DID in both `assessment.dids`
 and the access profile (when `allowed_dids` is set). The access profile must
 allow service 0x22. The operation deadline may not exceed the configured
@@ -199,6 +205,37 @@ Specify a broadcast address only if that traffic is authorized. Results are
 unverified network claims and can contain sensitive VIN/EID/GID identifiers;
 review them before sharing. Missing VINs are reported as `null`. Discovery
 collects at most 64 distinct responses; exceeding the limit is an error.
+
+For a bounded assessment using the shared plan and reports, configure the DoIP
+target in YAML and explicitly select the DoIP assessment transport:
+
+```yaml
+doip:
+  host: "192.0.2.10"
+  port: 13400
+  tester_address: 0x0E00
+  target_address: 0x1000
+  version: 2
+assessment:
+  valid_only: true
+  max_cases: 2
+```
+
+```powershell
+uds-sec assess --mode hardware --assessment-transport doip --authorize-active `
+  --preview --config .\config\doip-bench.yaml
+uds-sec assess --mode hardware --assessment-transport doip --authorize-active `
+  --config .\config\doip-bench.yaml
+```
+
+The GUI's Read-only Assessment tab also selects `doip` and displays the YAML
+target. The shared DID/service/range allowlists, case and duration budgets, and
+hardware authorization apply. The plan may include malformed reads unless
+`valid_only` or the access profile forbids them. DoIP assessment reports record
+logical UDS attempts and responses, **not** complete TCP/DoIP wire frames. No
+CAN-frame telemetry or passive DoIP mode is provided. After a DoIP transaction
+timeout or transport failure the connection is closed, remaining cases stop,
+and post-health is blocked.
 
 DoIP here is unencrypted and does not authenticate the peer; use an isolated
 network and independently verify the target. TLS, IPv6, functional addressing,
@@ -293,13 +330,44 @@ request from connection start. Both are optional. `delay` delays the normal
 simulated response; `negative` sends the specified NRC, `response` sends
 the specified synthetic UDS payload, and `timeout` sends nothing. A `delay_ms`
 may also be supplied for negative or custom responses. Delayed responses can
-arrive after a client timeout, as on a real link. State resets on disconnect;
-the GUI single-request console creates a new connection for each request, so
-sequence rules requiring previous requests cannot match across console calls.
+arrive after a client timeout, as on a real link. State resets on disconnect.
+The GUI request console accepts up to 32 requests separated by semicolons on
+one simulated connection, for example `3E 00; 22 F1 90`. Each Send starts a new
+connection, and an error stops the sequence.
 At most 64 rules, 16 prior requests per rule and 30,000 ms delay are accepted.
 Requests must fit one classic CAN ISO-TP single frame (less with extended
 addressing). These rules never affect hardware and are not an ECU model or
 evidence of ECU behavior.
+
+### Bounded memory reads
+
+SID `0x23` is disabled by default. To enable it, explicitly permit service
+`0x23`, list each request, set a positive per-request size limit, and supply
+inclusive authorized address ranges:
+
+```yaml
+assessment:
+  read_memory_by_address: true
+  memory_reads:
+    - {address: 0x10000000, size: 3}
+access_profile:
+  allowed_service_ids: [0x22, 0x23]
+  max_memory_read_bytes: 3
+  allowed_memory_ranges:
+    - {start: 0x10000000, end: 0x10000002}
+simulation:
+  memory_regions:
+    - {address: 0x10000000, data: "AABBCC"}
+```
+
+The entire span of every configured request must fit within one allowed range;
+overflow and zero-length reads are rejected before connection, even if the case
+budget would omit that request. Addresses are 32-bit and requests are limited to
+256 bytes. Optional memory requests are scheduled after DTC and scaling requests
+and consume the same case budget. Simulation returns NRC `0x31` for an unmapped
+span; region data must be synthetic. Real memory reads may expose confidential
+data in reports or access side-effecting registers despite being a read service.
+Only authorize independently reviewed, safe regions and protect generated files.
 
 `protocol.n_bs_timeout_ms` and `protocol.n_cr_timeout_ms` optionally set
 positive integer timeouts for flow-control and consecutive-frame waits. Set
@@ -321,7 +389,7 @@ additionally requires profile permission for service 0x19 and adds only bounded
 read subfunctions 0x01, 0x02, 0x07 and 0x0A.
 `read_scaling_data_by_identifier: true` additionally requires service 0x24 to be
 allowed and adds at most one query per distinct configured DID.
-Optional DTC requests are scheduled first, then scaling requests, up to
+Optional DTC requests are scheduled first, then scaling and memory requests, up to
 `max_cases`; any remaining case slots are used for 0x22 requests. Reports include
 the scheduled and budget-omitted optional requests and the number of recorded
 cases. Scheduled requests may still not run if the baseline fails or execution
@@ -333,7 +401,7 @@ assessment limits.
 not replace the explicit active-hardware authorization/target checks. It is not
 automatically applied to separate attack plugins, which retain their own
 service/payload authorization.
-The GUI's assessment tab labels optional 0x19 and 0x24 services that the access
+The GUI's assessment tab labels optional 0x19, 0x23 and 0x24 services that the access
 profile does not permit and rejects those selections. Selections apply to that
 run without mutating the shared application configuration.
 

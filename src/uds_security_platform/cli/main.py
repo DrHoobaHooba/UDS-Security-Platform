@@ -68,6 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Required for assess/observe.",
     )
     parser.add_argument(
+        "--assessment-transport", choices=["can", "doip"], default="can",
+        help="Transport for assess (DoIP uses the doip section of the YAML config).",
+    )
+    parser.add_argument(
         "--authorize-active",
         action="store_true",
         help="Confirm authorization for read-only active tests on an isolated bench.",
@@ -309,7 +313,10 @@ def main() -> int:
                 config.assessment.valid_only = True
             runner = AssessmentRunner(config, receive_dispatch=args.receive_dispatch)
             if args.preview:
-                preview = runner.preview(args.mode, active_authorized=args.authorize_active)
+                preview = runner.preview(
+                    args.mode, active_authorized=args.authorize_active,
+                    transport=args.assessment_transport,
+                )
                 print(json.dumps(preview, indent=2))
                 return 0
             summary = runner.run(
@@ -317,6 +324,7 @@ def main() -> int:
                 active_authorized=args.authorize_active,
                 passive=args.command == "observe",
                 observe_s=args.observe_seconds,
+                transport=args.assessment_transport,
             )
         except (PlatformError, OSError, ValueError) as exc:
             print(f"Assessment error: {exc}", file=sys.stderr)
@@ -336,7 +344,7 @@ def main() -> int:
 
     if args.command == "gui":
         state = manager.bootstrap(config_path)
-        return run_gui(state.config)
+        return run_gui(state.config, state.container.resolve("plugin_registry"))
 
     return 0
 

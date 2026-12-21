@@ -86,7 +86,7 @@ def register_external_plugins(
         if not isinstance(plugin, BasePlugin):
             raise PluginError(f"external entry point {item.name!r} did not create a plugin")
         plugin_id = plugin.metadata.plugin_id
-        if registry.get(plugin_id) is not None:
+        if plugin_id in BUILTIN_PLUGIN_FACTORIES or registry.get(plugin_id) is not None:
             raise PluginError(f"external plugin ID already registered: {plugin_id}")
         registry.register(plugin)
         loaded.append(plugin_id)
